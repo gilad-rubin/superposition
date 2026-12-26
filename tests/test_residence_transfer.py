@@ -167,6 +167,14 @@ def test_residence_transfer_is_atomic_idempotent_and_parent_bound(
             reason="approve enhanced review in preprod",
         )
         next_transfer = source.instances.export([instruction_v3])
+        with pytest.raises(StaleSubject, match="expected None"):
+            destination.instances.import_transfer(
+                next_transfer,
+                expected_parents={INSTRUCTION: None},
+                reason="refuse a birth over an instruction that exists",
+                scope=sp.ROOT,
+            )
+        assert destination.instances.select(INSTRUCTION).pin == destination_instruction.pin
         published = destination.instances.import_transfer(
             next_transfer,
             expected_parents={INSTRUCTION: destination_instruction},

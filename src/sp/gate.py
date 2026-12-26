@@ -32,7 +32,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from joserfc import jwt as joserfc_jwt
 from joserfc.errors import JoseError
 from joserfc.jwk import OctKey
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from starlette.routing import Match
 
 from sp.address import parse_address
@@ -85,6 +85,18 @@ if TYPE_CHECKING:
 
 class Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+def _refuse_null_pin(value: str | None) -> str:
+    if value is None:
+        raise ValueError(
+            "null pins nothing: leave the field out for an unbound write, or "
+            "send the exact version"
+        )
+    return value
+
+
+OptionalPin = Annotated[str | None, AfterValidator(_refuse_null_pin)]
 
 
 class RegisterActorRequest(Request):
@@ -206,13 +218,16 @@ class SealReleaseRequest(Request):
 
 
 class ProposeDeploymentRequest(Request):
+    """``expected_current`` left out is unbound; an explicit null is a 422
+    (2026-12-26, narrowing ADR 0014). ``expected_absent`` pins nothing live."""
+
     name: str
     # `None` proposes taking the deployment OFF — absence is a set-live
     # target, never a retire verb (ADR 0002, ADR 0014).
     release: str | None
     evidence: list[str]
     reason: str
-    expected_current: str | None = None
+    expected_current: OptionalPin = None
     expected_absent: bool = False
     # Where the deployment lives; left out, its own scope (the root for a
     # name never proposed).
@@ -228,11 +243,13 @@ class CreateLayerRequest(Request):
 
 
 class SetLayerRequest(Request):
+    """``expected`` left out is unbound; an explicit null is a 422 (2026-12-26)."""
+
     scope: str
     space: str
     overrides: dict[str, Any]
     reason: str
-    expected: str | None = None
+    expected: OptionalPin = None
 
 
 class SeedLayerRequest(Request):

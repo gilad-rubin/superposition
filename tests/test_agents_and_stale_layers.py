@@ -122,6 +122,37 @@ def test_a_layer_saved_from_a_version_that_moved_is_refused_and_nothing_is_writt
     assert latest.version == moved.version + 1
 
 
+def test_a_layer_saved_from_none_is_refused_and_leaving_the_version_out_writes(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def save(**pin: object) -> sp.InstanceVersion:
+        return world.session.layers.set(
+            scope=world.atlas, space="members-agent", overrides={"instructions": "Answer briefly."},
+            reason="a save", **pin,
+        )
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sp.Session, "_request", lambda *_args, **_kwargs: pytest.fail("a request was sent"))
+        with pytest.raises(TypeError, match=r"expected=None.*leave it out"):
+            save(expected=None)
+
+    wire = {
+        "scope": world.atlas.id, "space": "members-agent",
+        "overrides": {"instructions": "Answer at length."}, "reason": "a save over the wire",
+    }
+    with pytest.raises(sp.SpError, match=r"422.*leave the field out"):
+        world.session._request("POST", "/layers/set", json={**wire, "expected": None})
+    assert world.agent.overrides(scope=world.atlas).layers[-1] == world.atlas_layer.id
+
+    unbound = save()
+    assert unbound.version == world.atlas_layer.version + 1
+    over_the_wire = world.session._request("POST", "/layers/set", json=wire)
+    assert world.agent.overrides(scope=world.atlas).layers[-1] == over_the_wire["id"]
+    assert save(expected=over_the_wire["id"]).version == unbound.version + 2
+    with pytest.raises(sp.StaleSubject):
+        save(expected=unbound)
+
+
 def test_a_session_reads_one_exact_versions_content_after_it_moved(world: World) -> None:
     edited = world.atlas_layer
     world.session.layers.set(
