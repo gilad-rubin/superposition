@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
@@ -483,6 +484,27 @@ def test_a_store_dropped_without_close_leaves_no_folder(client: object, temp: Pa
     assert set(temp.iterdir()) == before
 
 
+def test_a_world_dropped_without_close_leaves_no_folder_and_holds_up_no_one(client: object, temp: Path) -> None:
+    """The collector drops it on whatever thread it runs, one that holds the records' lock included."""
+    records = _records(client)
+    created = sp.init_gate(records, operator="avery")
+
+    def drop() -> None:
+        session = sp.open(records).login(created.credential)
+        with records._lock:
+            del session
+            gc.collect()
+
+    dropper = threading.Thread(target=drop, daemon=True)
+    dropper.start()
+    dropper.join(timeout=30)
+    assert not dropper.is_alive()
+    deadline = time.monotonic() + 30
+    while list(temp.iterdir()) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert list(temp.iterdir()) == []
+
+
 _PROCESS = f"""
 import os, sys, tempfile
 import boto3
@@ -504,6 +526,8 @@ def test_a_process_that_exits_without_closing_leaves_no_folder(tmp_path: Path) -
     temp = tmp_path / "temp"
     temp.mkdir()
     left_open = f"""
+    import faulthandler
+    faulthandler.dump_traceback_later(60, exit=True)
     world = sp.open("{URL}")
     assert world.login(created.credential).me.name == "avery"
     from_bucket = sp.read("{URL}")
