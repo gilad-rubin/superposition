@@ -7,34 +7,89 @@ on:
 permissions:
   contents: read
 
-jobs:
-  test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
+env:
+  UV_PYTHON: "3.13"
+  # xdist counts physical cores, which is half of what the runner has.
+  PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
+  # Once at install, rather than in each worker's first import.
+  UV_COMPILE_BYTECODE: "1"
+
+jobs:
+  # Every test runs in exactly one job. "browser" takes the one file that needs
+  # Studio and Chromium, "acceptance" the other tests with that marker, and
+  # "fast" the rest, in two halves: some files, and all but those.
+  fast:
+    strategy:
+      fail-fast: false
+      matrix:
+        half:
+          - tests/test_[a-r]*.py
+          - tests --ignore-glob=*/test_[a-r]*.py
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
+      - run: uv sync --frozen
+      # The parentheses keep it parallel: tests/conftest.py runs the bare
+      # "not acceptance" in one process, for the local loop.
+      - run: uv run --frozen pytest -m "not (acceptance)" ${{ matrix.half }}
 
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run --frozen pytest -m acceptance --deselect tests/test_studio_rendering.py
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: studio/package-lock.json
-
-      - name: Install the locked Python environment
-        run: uv sync --frozen --python 3.13
-
+      - run: uv sync --frozen
       - name: Install Studio and Chromium
         working-directory: studio
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps --only-shell chromium
+      - run: uv run --frozen pytest -n 0 tests/test_studio_rendering.py
 
-      - name: Run the complete keyless suite
-        run: uv run --frozen --python 3.13 pytest
+  distribution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv lock --check
+      - run: uv build
+      - run: uv run --no-project scripts/verify_distribution.py dist/*.whl dist/*.tar.gz
+      - run: uv run --no-project scripts/smoke_installed_wheel.py dist/*.whl
