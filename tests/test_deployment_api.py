@@ -269,3 +269,117 @@ def test_the_gate_refuses_pinning_a_release_and_absence_together() -> None:
                     "reason": "the Gate must refuse a contradictory precondition",
                 },
             )
+
+
+def test_an_explicit_none_pin_is_refused_and_leaving_it_out_stays_unbound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with sp.local.sandbox(operator="test") as world:
+        session = world.login()
+        runnable = session.runnables.register(
+            "explicit-none-pin", space=demo_qa_space, scope=sp.ROOT
+        )
+        first = runnable.configure().resolution
+        second = runnable.configure(values={"splitter": "phrases"}).resolution
+
+        def propose(release: object, **pin: object) -> sp.Decision:
+            return session.propose_live(
+                name="production", release=release, evidence=[], reason="a move", **pin
+            )
+
+        def refuses_none(release: object) -> None:
+            with monkeypatch.context() as patched:
+                patched.setattr(
+                    sp.Session,
+                    "_request",
+                    lambda *_args, **_kwargs: pytest.fail("a request was sent"),
+                )
+                with pytest.raises(
+                    TypeError, match=r"expected_current=None.*leave it out.*NOTHING_LIVE"
+                ):
+                    propose(release, expected_current=None)
+
+        refuses_none(first)
+        refuses_none(sp.NOTHING_LIVE)
+        session.decide(propose(first), option="set-live", reason="first activation")
+        refuses_none(second)
+        refuses_none(sp.NOTHING_LIVE)
+
+        assert propose(second).from_manifest == first.id
+        off = propose(sp.NOTHING_LIVE)
+        assert (off.from_manifest, off.to_manifest) == (first.id, None)
+        session.decide(off, option="set-live", reason="take it off")
+        assert session.live("production").release is None
+        refuses_none(second)
+
+        back = propose(second, expected_current=sp.NOTHING_LIVE)
+        session.decide(back, option="set-live", reason="bring it back")
+        assert propose(first, expected_current=second.id).from_manifest == second.id
+        with pytest.raises(StaleSubject):
+            propose(first, expected_current=first)
+
+
+def test_the_gate_refuses_a_null_pin_and_takes_a_proposal_that_leaves_it_out() -> None:
+    with sp.local.sandbox(operator="test") as world:
+        session = world.login()
+        runnable = session.runnables.register(
+            "null-pin-wire", space=demo_qa_space, scope=sp.ROOT
+        )
+        release = runnable.configure().resolution
+        body = {
+            "name": "production",
+            "release": release.id,
+            "evidence": [],
+            "reason": "a move",
+        }
+
+        def proposals() -> int:
+            return len(session.decisions.list(act="deployments.set-live"))
+
+        for absent in ({}, {"expected_absent": False}, {"expected_absent": True}):
+            with pytest.raises(sp.SpError, match=r"422.*leave the field out"):
+                session._request(
+                    "POST",
+                    "/deployments/proposals",
+                    json={**body, **absent, "expected_current": None},
+                )
+        assert proposals() == 0
+
+        unbound = session._request("POST", "/deployments/proposals", json=body)
+        assert (unbound["status"], unbound["to_manifest"]) == ("pending", release.id)
+        assert proposals() == 1
+
+
+def test_the_client_sends_a_pin_only_when_one_is_stated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with sp.local.sandbox(operator="test") as world:
+        session = world.login()
+        runnable = session.runnables.register(
+            "stated-pin-wire", space=demo_qa_space, scope=sp.ROOT
+        )
+        release = runnable.configure().resolution
+        sent: list[dict[str, object]] = []
+        request = sp.Session._request
+
+        def recorded(self: sp.Session, method: str, path: str, **kwargs: object) -> object:
+            if path == "/deployments/proposals":
+                sent.append(dict(kwargs["json"]))
+            return request(self, method, path, **kwargs)
+
+        monkeypatch.setattr(sp.Session, "_request", recorded)
+
+        def propose(**pin: object) -> sp.Decision:
+            return session.propose_live(
+                name="production", release=release, evidence=[], reason="a move", **pin
+            )
+
+        session.decide(propose(), option="set-live", reason="first activation")
+        propose(expected_current=release)
+        with pytest.raises(StaleSubject):
+            propose(expected_current=sp.NOTHING_LIVE)
+
+        assert [
+            (body.get("expected_current", "left out"), body["expected_absent"])
+            for body in sent
+        ] == [("left out", False), (release.id, False), ("left out", True)]

@@ -141,8 +141,9 @@ class NothingLive:
     Pins a deployment proposal to "no release has ever gone live for this
     name": the first-activation seed applies only on a virgin deployment
     and refuses ``sp.StaleSubject`` (``pinned=None``) when one is live.
-    ``expected_current=None`` stays "unbound" — absence cannot be asserted
-    by omission (ADR 0014).
+    Leaving ``expected_current`` out stays "unbound" — absence cannot be
+    asserted by omission (ADR 0014, 2026-08-17). An explicit ``None`` says
+    neither and refuses ``TypeError`` (2026-12-26, narrowing ADR 0014).
     """
 
     _instance: NothingLive | None = None
@@ -157,6 +158,17 @@ class NothingLive:
 
 
 NOTHING_LIVE = NothingLive()
+
+
+_UNSET: Any = object()
+
+
+def _refuse_none_pin(value: object, *, parameter: str, pins: str) -> None:
+    if value is None:
+        raise TypeError(
+            f"{parameter}=None pins nothing: leave it out for an unbound write, "
+            f"or pass {pins}"
+        )
 
 
 # P8: every parameter that names a record accepts the record itself, a typed
@@ -1037,7 +1049,7 @@ class Session:
         release: str | Manifest | NothingLive,
         evidence: list[str],
         reason: str,
-        expected_current: str | Manifest | NothingLive | None = None,
+        expected_current: str | Manifest | NothingLive = _UNSET,
         scope: ScopeLike | None = None,
     ) -> Decision:
         """Propose a deployment transition, optionally bound to its current Release.
@@ -1055,8 +1067,17 @@ class Session:
         ``expected_current=NOTHING_LIVE`` pins absence instead: the proposal
         applies only while nothing has ever gone live for ``name`` and
         refuses ``sp.StaleSubject`` otherwise (ADR 0014).
+
+        ``expected_current`` left out proposes from whatever is live now. An
+        explicit ``None`` refuses ``TypeError`` before any request
+        (2026-12-26, narrowing ADR 0014).
         """
 
+        _refuse_none_pin(
+            expected_current,
+            parameter="expected_current",
+            pins="sp.NOTHING_LIVE to assert nothing is live, or the exact Release",
+        )
         expected_absent = isinstance(expected_current, NothingLive)
         if isinstance(release, NothingLive):
             if expected_absent:
@@ -1068,10 +1089,8 @@ class Session:
             release_id: str | None = None
         else:
             release_id = release.id if isinstance(release, Manifest) else release
-        expected_current_id: str | None = None
-        if expected_current is not None and not isinstance(
-            expected_current, NothingLive
-        ):
+        pin: Json = {}
+        if expected_current is not _UNSET and not expected_absent:
             expected_current_id = (
                 expected_current.id
                 if isinstance(expected_current, Manifest)
@@ -1094,6 +1113,7 @@ class Session:
                     "expected_current requires an exact canonical "
                     "'sp://manifest/<digest>' identity"
                 )
+            pin = {"expected_current": expected_current_id}
 
         return Decision.model_validate(
             self._request(
@@ -1104,7 +1124,7 @@ class Session:
                     "release": release_id,
                     "evidence": evidence,
                     "reason": reason,
-                    "expected_current": expected_current_id,
+                    **pin,
                     "expected_absent": expected_absent,
                     "scope": (
                         None
@@ -1464,11 +1484,25 @@ class Layers:
         overrides: Json,
         reason: str,
         scope: ScopeLike | None = None,
-        expected: str | InstanceVersion | None = None,
+        expected: str | InstanceVersion = _UNSET,
     ) -> InstanceVersion:
         """The layer's next version. ``expected`` is the version the change was
         made from: when the layer has moved since, ``sp.StaleSubject`` names
-        both and nothing is written (ADR 0021)."""
+        both and nothing is written (ADR 0021). Left out, the write is made
+        from the version the layer is at; an explicit ``None`` refuses
+        ``TypeError`` before any request (2026-12-26)."""
+        _refuse_none_pin(
+            expected, parameter="expected", pins="the exact version the change was made from"
+        )
+        pin: Json = (
+            {}
+            if expected is _UNSET
+            else {
+                "expected": (
+                    expected.id if isinstance(expected, InstanceVersion) else expected
+                )
+            }
+        )
         return Manifest.from_wire(
             self.session._request(
                 "POST",
@@ -1482,11 +1516,7 @@ class Layers:
                     "space": space,
                     "overrides": overrides,
                     "reason": reason,
-                    "expected": (
-                        expected.id
-                        if isinstance(expected, InstanceVersion)
-                        else expected
-                    ),
+                    **pin,
                 },
             )
         ).as_instance_version()
