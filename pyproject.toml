@@ -38,12 +38,11 @@ dependencies = [
 engine = ["hypergraph-py>=0.2.0b1", "hypster>=0.9.1,<0.10"]
 # Traces in Phoenix, and the in-process worlds that stamp them (`sp.bridge`, `sp.local`).
 phoenix = [
-    "arize-phoenix>=19.10,<20",
-    # 19.18 fails to import on 3.11: a mappingproxy default in a dataclass.
-    "arize-phoenix<19.18; python_version < '3.12'",
-    "openai-agents>=0.18,<0.19",
+    "arize-phoenix>=20.20,<21",
+    "openai-agents>=0.22,<0.23",
     "opentelemetry-exporter-otlp-proto-http>=1.35,<2",
-    "opentelemetry-sdk>=1.35,<2",
+    # The Phoenix server imports a LoggingHandler that 1.46 removed.
+    "opentelemetry-sdk>=1.45.2,<1.46",
 ]
 # Records in a bucket (`sp.S3Records`): any S3 that honors If-None-Match on create.
 s3 = ["boto3>=1.35,<2"]
