@@ -355,6 +355,12 @@ def test_chat_refuses_loudly_without_a_door(
         # 501 = NOT CONFIGURED, the honest gap (review R8).
         assert posture.status_code == 501
         assert "no chat door is configured" in posture.json()["detail"]
+        for retired in (
+            "/evaluations",
+            "/evaluations/compare?baseline=a&candidate=b&metric=correctness",
+        ):
+            gone = httpx.get(f"{process.url}{retired}", headers=headers)
+            assert gone.status_code == 404
         # Its explore twin refuses just as honestly: a dev host holding no
         # credential for the acting actor cannot run a Host Command as them,
         # and says so instead of exploring as a service account (#22).

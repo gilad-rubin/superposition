@@ -2,8 +2,9 @@
 
 python scripts/smoke_installed_wheel.py dist/*.whl
 
-The core gets one clean environment and the README quickstart, with its extras,
-another. Every dependency comes from PyPI, as in a user's install.
+The bare wheel gets one clean environment, the README quickstart with the one
+extra it names another, and the same quickstart with every extra a third. Every
+dependency comes from PyPI, as in a user's install.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = """
-import importlib.util, tempfile
+import importlib, importlib.util, tempfile
 import sp
 
 assert importlib.util.find_spec("projects") is None
@@ -27,12 +28,39 @@ with tempfile.TemporaryDirectory() as directory:
     operator = sp.init_gate(directory + "/gate", operator="maya")
     with sp.open(directory + "/gate") as world:
         assert world.login(operator.credential).me.name == "maya"
-try:
-    import sp.engine
-except RuntimeError as error:
-    assert "superposition-py[engine]" in str(error), error
-else:
-    raise AssertionError("the core install has no engine, so sp.engine must refuse")
+
+import sp.local
+
+for absent in ("phoenix", "agents", "opentelemetry.sdk", "hypergraph", "hypster"):
+    assert importlib.util.find_spec(absent) is None, f"the bare wheel installed {absent}"
+with sp.local.sandbox(operator="maya") as world:
+    session = world.login()
+    desk = session.scopes.create(parent=sp.ROOT, path="desk", reason="use the sandbox")
+    session.instances.create(
+        kind="test-set",
+        name="goldens",
+        content={"items": []},
+        scope=desk,
+        reason="record one document",
+    )
+    assert session.instances.select("test-set/goldens").content() == {"items": []}
+    assert session.verify_chain().valid
+print("core: sp.local.sandbox ok")
+
+
+def refuses(load, extra):
+    try:
+        load()
+    except RuntimeError as error:
+        assert f"superposition-py[{extra}]" in str(error), error
+    else:
+        raise AssertionError(f"the bare wheel has no {extra} extra, so this must refuse")
+
+
+refuses(lambda: importlib.import_module("sp.engine"), "engine")
+refuses(lambda: sp.PhoenixBridge, "phoenix")
+refuses(lambda: sp.local.InMemoryBridge, "phoenix")
+refuses(lambda: sp.local.RecordedBridge, "phoenix")
 print("core: ok")
 """
 
@@ -76,11 +104,15 @@ def main() -> None:
     name = project["name"]
     wheel = options.wheel.resolve().as_uri()
 
-    requirements = [f"{name}[engine,phoenix,s3] @ {wheel}"]
+    scripts = {
+        f"{name} @ {wheel}": CORE,
+        f"{name}[engine] @ {wheel}": quickstart(),
+        f"{name}[engine,phoenix,s3] @ {wheel}": quickstart(),
+    }
     with ThreadPoolExecutor() as pool:
         uses = [
-            pool.submit(_use, [f"{name} @ {wheel}"], CORE, python=options.python),
-            pool.submit(_use, requirements, quickstart(), python=options.python),
+            pool.submit(_use, [requirement], script, python=options.python)
+            for requirement, script in scripts.items()
         ]
         for use in uses:
             use.result()

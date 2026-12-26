@@ -3,11 +3,10 @@
  * (U14 Datasets: the version strip is the
  * Versions tab's job; here the case table + the gated lifecycle).
  *
- * The wave-7 lifecycle, live: cases arrive PROPOSED (agents can only
- * propose — those park as decisions and render as DecisionCards here and
- * in Pending); admitting cut an immutable version; retiring REQUIRES a
- * reason and is selection-first — retiring against a moved case set
- * refuses. Both writes ride EXISTING gate verbs.
+ * A test set is an ordinary document: cases arrive in its next version,
+ * published by a person or PROPOSED by an agent (parked as a decision, a
+ * DecisionCard here and in Pending). Retiring REQUIRES a reason and is
+ * selection-first — retiring against a moved case set refuses.
  */
 
 import { useState } from "react";
@@ -62,7 +61,10 @@ export function TestSetCases({
     return {
       testSet,
       proposals: pending.filter(
-        (item) => item.kind === "test-sets.admit-golden" && item.subject === name,
+        (item) =>
+          item.kind === "instances.publish" &&
+          item.subject_kind === kind &&
+          item.subject === name,
       ),
     };
   }, [address]);
@@ -88,10 +90,10 @@ export function TestSetCases({
     <div className="flex flex-col gap-3.5">
       {testSet.goldens.length === 0 ? (
         <div className="rounded-(--radius-card) border border-dashed p-[30px] text-center text-muted-foreground">
-          <b className="block text-foreground">No admitted cases yet</b>
+          <b className="block text-foreground">No cases yet</b>
           <span className="text-caption">
-            Cases arrive proposed — from chats, runs, or agents — and a person
-            admits or retires each one. Every decision cuts an immutable version.
+            Cases arrive in the test set&apos;s next version. A person publishes
+            it, or an agent proposes it and a person decides.
           </span>
         </div>
       ) : (
@@ -140,7 +142,7 @@ export function TestSetCases({
       )}
 
       <p className="max-w-prose text-micro text-pretty text-muted-foreground">
-        Agents can only land cases as <b>proposed</b>; admitting is human.
+        Agents can only <b>propose</b> the next version; publishing is human.
         Retiring requires a reason and pins this exact version — a set that has
         since moved refuses. Evaluations pin the version they ran on; later
         decisions never rewrite old results.

@@ -46,7 +46,6 @@ from sp.records import (
     Decision,
     Edge as SpEdge,
     Grant,
-    ImpactReport,
     Instance,
     InstanceSelection,
     InstanceWritePin,
@@ -74,7 +73,6 @@ from sp.records import (
     ScopeFold,
     TestSetVersion,
     Trace,
-    Verdict,
 )
 from sp.store import GateRefusal, GateStore, IssuedActor, initialize
 from sp.store._s3 import S3Records, StoreMoved, records_for
@@ -176,12 +174,6 @@ class SetPolicyRequest(Request):
     reason: str
 
 
-class MoveTagRequest(Request):
-    address: str
-    tag: str
-    reason: str
-
-
 class TemplateScopeRequest(Request):
     scope: str
     reason: str
@@ -273,13 +265,6 @@ class RepointEdgeRequest(Request):
     reason: str
 
 
-class PromoteRequest(Request):
-    scope: str
-    space: str
-    field: str
-    reason: str
-
-
 class ActorAliasRequest(Request):
     alias: str
     reason: str
@@ -289,7 +274,6 @@ class ApplyDecisionRequest(Request):
     option: str
     reason: str
     selection: InstanceWritePin | None = None
-    edits: dict[str, str] | None = None
     answer: dict[str, Any] | None = None
 
 
@@ -385,19 +369,6 @@ class ImportScopeTransferRequest(Request):
     transfer: ScopeTransfer
     under: str
     names: dict[str, str] = {}
-    reason: str
-
-
-class FileVerdictRequest(Request):
-    trace_id: str
-    correct: bool
-    unsafe_omission: bool
-    note: str
-
-
-class ProposeGoldenRequest(Request):
-    source_trace_id: str
-    expected_answer: str
     reason: str
 
 
@@ -572,8 +543,7 @@ def _translate(
     - GateRefusal always passes through to the app-level 403 handler
       UNLESS named in ``conflict`` explicitly (``/resolve`` and ``/live``
       render it as 409). Naming ``RuntimeError`` in ``conflict`` does NOT
-      opt GateRefusal in — the verdict/golden routes re-raise it while
-      translating their (ValueError, RuntimeError, TimeoutError) kin.
+      opt GateRefusal in.
     """
 
     def wrap(handler: Callable[..., Any]) -> Callable[..., Any]:
@@ -1433,13 +1403,6 @@ def create_app(
     ) -> ScopeFold:
         return store.fold_for_release(release, space)
 
-    @app.get("/scopes/impact", response_model=ImpactReport)
-    @_translate(missing=(ValueError,))
-    def scope_impact(
-        scope: str, _actor: Actor = Depends(acting_actor)
-    ) -> ImpactReport:
-        return store.impact(scope)
-
     @app.post("/layers", response_model=Manifest)
     @_translate(conflict=(ValueError,))
     def create_layer(
@@ -1481,19 +1444,6 @@ def create_app(
             reason=request.reason,
         )
 
-    @app.post("/layers/promote", response_model=Decision)
-    @_translate(conflict=(ValueError,))
-    def promote_layer_field(
-        request: PromoteRequest, actor: Actor = Depends(acting_actor)
-    ) -> Decision:
-        return store.propose_promotion(
-            actor,
-            scope=request.scope,
-            space=request.space,
-            field=request.field,
-            reason=request.reason,
-        )
-
     @app.post("/edges", response_model=SpEdge)
     @_translate(conflict=(ValueError,))
     def create_edge(
@@ -1527,18 +1477,6 @@ def create_app(
         scope: str | None = None, _actor: Actor = Depends(acting_actor)
     ) -> list[SpEdge]:
         return store.list_edges(scope)
-
-    @app.post("/tags/move", response_model=Decision)
-    @_translate(conflict=(ValueError,))
-    def move_tag(
-        request: MoveTagRequest, actor: Actor = Depends(acting_actor)
-    ) -> Decision:
-        return store.move_tag(
-            actor,
-            address=request.address,
-            tag=request.tag,
-            reason=request.reason,
-        )
 
     @app.put("/actors/{actor_id:path}/aliases/{system}", response_model=Actor)
     @_translate(conflict=(ValueError,))
@@ -1933,11 +1871,7 @@ def create_app(
         request: ApplyDecisionRequest,
         actor: Actor = Depends(acting_actor),
     ) -> Manifest | Decision:
-        if (
-            decision_applier is not None
-            and request.edits is None
-            and request.answer is None
-        ):
+        if decision_applier is not None and request.answer is None:
             return decision_applier(
                 actor,
                 decision_id,
@@ -1951,73 +1885,7 @@ def create_app(
             option=request.option,
             reason=request.reason,
             selection=request.selection,
-            edits=request.edits,
             answer=request.answer,
-        )
-
-    @app.post("/verdicts", response_model=Verdict)
-    @_translate(conflict=(ValueError, RuntimeError, TimeoutError,))
-    def file_verdict(
-        request: FileVerdictRequest,
-        actor: Actor = Depends(acting_actor),
-    ) -> Verdict:
-        if phoenix is None:
-            raise HTTPException(
-                status_code=503, detail="Phoenix bridge is not configured"
-            )
-        store.authorize(
-            actor,
-            act="verdicts.file",
-            subject=request.trace_id,
-            resource_type="trace",
-        )
-        alias = actor.aliases.get("phoenix")
-        if alias is None:
-            raise GateRefusal(
-                "authenticated Gate actor has no phoenix alias for verdict authorship"
-            )
-        return phoenix.file_verdict(
-            trace_id=request.trace_id,
-            actor_id=actor.id,
-            expected_user_id=alias,
-            correct=request.correct,
-            unsafe_omission=request.unsafe_omission,
-            note=request.note,
-        )
-
-    @app.get("/verdicts", response_model=list[Verdict])
-    def list_verdicts(
-        trace_id: str,
-        _actor: Actor = Depends(acting_actor),
-    ) -> list[Verdict]:
-        if phoenix is None:
-            raise HTTPException(
-                status_code=503, detail="Phoenix bridge is not configured"
-            )
-        return phoenix.verdicts(
-            trace_id,
-            actor_for_user_id=lambda user_id: store.actor_id_for_alias(
-                system="phoenix", alias=user_id
-            ),
-        )
-
-    @app.post("/test-sets/{instance}/golden-proposals", response_model=Decision)
-    @_translate(conflict=(ValueError, RuntimeError, TimeoutError,))
-    def propose_golden(
-        instance: str,
-        request: ProposeGoldenRequest,
-        actor: Actor = Depends(acting_actor),
-    ) -> Decision:
-        if phoenix is None:
-            raise HTTPException(
-                status_code=503, detail="Phoenix bridge is not configured"
-            )
-        return store.propose_golden(
-            actor,
-            instance=instance,
-            answer=phoenix.answer_trace(request.source_trace_id),
-            expected_answer=request.expected_answer,
-            reason=request.reason,
         )
 
     @app.get("/manifests/{manifest_id:path}/test-set", response_model=TestSetVersion)

@@ -80,6 +80,12 @@ function familyCaption(manifest: KindManifest): string {
       "v1 exists immediately, no run needed."
     );
   }
+  if (manifest.family === "document-payload") {
+    return (
+      "Creating one publishes its content as v1 — " +
+      "every change after that publishes the next version."
+    );
+  }
   return (
     "Born queryable: creating one runs the kind's creation operation — " +
     "a recorded run — and every content change bumps its revision."

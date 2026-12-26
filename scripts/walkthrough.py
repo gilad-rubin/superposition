@@ -141,6 +141,7 @@ def _require_single_passing_evaluation(*, passed: int, total: int) -> None:
 def _run(args: argparse.Namespace) -> None:
     from projects.handbook_demo import (
         HandbookSession as Gate,
+        content_with_case,
         handbook_agent_space,
         handbook_judge_space,
         kb_retrieval_space,
@@ -152,7 +153,7 @@ def _run(args: argparse.Namespace) -> None:
     from scripts.handbook_demo_model import BoundaryModelProvider
     from scripts.handbook_demo_loop import upload as run_upload
     import sp
-    from sp import ApprovalRequired, Manifest, PhoenixBridge, RecordFilter, init_gate
+    from sp import Manifest, PhoenixBridge, RecordFilter, init_gate
 
     data_dir = args.data_dir.resolve()
     if data_dir.exists():
@@ -286,18 +287,17 @@ def _run(args: argparse.Namespace) -> None:
             f"{knowledge_bases.count} knowledge bases"
         )
 
-        try:
-            agent.propose_golden(
-                instance="handbook-goldens",
-                source_trace_id=bad_answer.trace_id,
+        test_set = agent.instances.select("test-set/handbook-goldens")
+        golden_proposal = test_set.propose(
+            content=content_with_case(
+                test_set.content(),
+                bridge.answer_trace(bad_answer.trace_id),
                 expected_answer=EXPECTED_ANSWER,
-                reason="retain the missing amount as a regression case",
-            )
-        except ApprovalRequired as parked:
-            golden_proposal = parked.decision  # typed: the parked Decision itself
-        else:
-            raise RuntimeError("Golden proposal did not return an AARP park envelope")
-        print(f"Agent proposal: golden admission {golden_proposal.id}")
+                proposing_actor=noam_actor.actor.id,
+            ),
+            reason="retain the missing amount as a regression case",
+        )
+        print(f"Agent proposal: next test-set version {golden_proposal.id}")
         # The proposal reaches the human as one typed review item, not raw JSON.
         review = expert.pending()
         golden_item = next(
@@ -312,8 +312,8 @@ def _run(args: argparse.Namespace) -> None:
         )
         admitted = expert.instances.select("test-set/handbook-goldens").decide(
             golden_item.decision,
-            option="approve",
-            reason="human admits the exact proposed regression case",
+            option="publish",
+            reason="human publishes the exact proposed regression case",
         )
         print(f"Human apply: handbook-goldens@v{admitted.version}")
 

@@ -217,64 +217,6 @@ export interface RunnableRecord {
   created_at: string;
 }
 
-/** One frozen evaluation (sp/records.py Evaluation) — U14's Experiments row. */
-export interface MetricCell {
-  metric: string;
-  passed: boolean;
-  explanation: string;
-}
-
-export interface EvaluationCase {
-  golden_id: string;
-  question: string;
-  expected_answer: string;
-  actual_answer: string;
-  metrics: MetricCell[];
-  answer_trace_id: string;
-  target_resolution: string;
-  answer_content: string[];
-  population: "curated" | "production";
-}
-
-export interface EvaluationAggregate {
-  metric: string;
-  passed: number;
-  total: number;
-  pass_rate: number;
-  case_ids: string[];
-}
-
-export interface Evaluation {
-  trace_id: string;
-  target_resolution: string;
-  test_set_version: string;
-  judge_resolution: string;
-  metrics: string[];
-  cases: EvaluationCase[];
-  aggregates: EvaluationAggregate[];
-}
-
-export interface ParameterChange {
-  path: string;
-  before: unknown;
-  after: unknown;
-}
-
-export interface CaseMovement {
-  golden_id: string;
-  before: boolean;
-  after: boolean;
-  movement: "improved" | "regressed" | "unchanged";
-  metric: string;
-}
-
-export interface EvaluationComparison {
-  baseline_trace_id: string;
-  candidate_trace_id: string;
-  changed_parameter: ParameterChange;
-  cases: CaseMovement[];
-}
-
 /** The gated case-set lifecycle records (U14 Datasets). */
 export interface GoldenOrigin {
   kind: "manual" | "chat" | "run" | "agent";
@@ -289,7 +231,7 @@ export interface Golden {
   expected_answer: string;
   answer_resolution: string;
   proposing_actor: string;
-  admission_decision: string;
+  admission_decision?: string | null;
   origin: GoldenOrigin;
 }
 

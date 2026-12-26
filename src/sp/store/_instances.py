@@ -1270,7 +1270,7 @@ class _Instances:
                 raise ValueError("folded layers are only valid for resolution birth")
             content_ref = self._write_instance_content(content)
             provenance: list[ProvenanceEdge] = []
-            declared_state: Json = {}
+            declared_state = self._test_set_state(kind, content)
             proposal: Json = {
                 "name": name,
                 "kind": kind,
@@ -1298,8 +1298,7 @@ class _Instances:
             }
             if kind == "knowledge-base":
                 declared_state["documents"] = 0
-            elif kind == "test-set":
-                declared_state["cases"] = 0
+            declared_state.update(self._test_set_state(kind, initial_content))
             provenance = [
                 ProvenanceEdge(relation="birth-resolution", target=resolution.id)
             ]
@@ -1507,7 +1506,10 @@ class _Instances:
         content_ref = self._write_instance_content(
             content, created_files=created_files
         )
-        inherited_state = self._inherited_instance_state(parent)
+        inherited_state = {
+            **self._inherited_instance_state(parent),
+            **self._test_set_state(instance.kind, content),
+        }
         target = self._mint_instance_version(
             acting,
             instance=instance.name,
@@ -1589,19 +1591,6 @@ class _Instances:
                 )
             current = self._manifest(current_row).as_instance_version()
             self._validate_instance_version(instance, current)
-            # The terminal version keeps the birth anchor its parent carries
-            # (a resolution for a runnable-born instance, the v1 manifest for
-            # a content-born one) — retirement ends a life, never re-roots it.
-            birth = next(
-                (
-                    edge
-                    for edge in current.provenance
-                    if edge.relation in ("birth-resolution", "birth-version")
-                ),
-                ProvenanceEdge(
-                    relation="birth-version", target=instance.birth_manifest
-                ),
-            )
             target = self._mint_instance_version(
                 acting,
                 instance=instance.name,
@@ -1614,7 +1603,7 @@ class _Instances:
                 authorization=authz,
                 provenance=[
                     ProvenanceEdge(relation="parent", target=current.id),
-                    birth,
+                    self._birth_edge(instance, current),
                 ],
                 extra_state={
                     **self._inherited_instance_state(current),
@@ -2191,6 +2180,19 @@ class _Instances:
         return matches[0] if matches else None
 
     @staticmethod
+    def _birth_edge(instance: Instance, version: Manifest) -> ProvenanceEdge:
+        """The birth anchor the version after ``version`` keeps: a resolution
+        for a runnable-born instance, the v1 manifest for a content-born one."""
+        return next(
+            (
+                edge
+                for edge in version.provenance
+                if edge.relation in ("birth-resolution", "birth-version")
+            ),
+            ProvenanceEdge(relation="birth-version", target=instance.birth_manifest),
+        )
+
+    @staticmethod
     def _inherited_instance_state(version: Manifest) -> Json:
         return {
             key: value
@@ -2377,7 +2379,7 @@ class _Instances:
                         )
                     if parent is None:
                         version_number = 1
-                        inherited_state = {
+                        inherited_state: Json = {
                             "status": (
                                 declaration.lifecycle[0]
                                 if declaration.lifecycle
@@ -2396,6 +2398,9 @@ class _Instances:
                                 target=instance.birth_manifest,
                             ),
                         ]
+                    inherited_state.update(
+                        self._test_set_state(item.manifest.kind, item.content)
+                    )
                     provenance.extend(
                         [
                             ProvenanceEdge(
@@ -2635,12 +2640,14 @@ class _Instances:
     def tag_position(
         self, *, kind: str, name: str, tag: str, at: str | None = None
     ) -> str | None:
-        """Fold the resolved tag moves for one instance tag, oldest first.
+        """Fold the recorded tag moves for one instance tag, oldest first.
 
         There is no stored tag pointer to edit or drift — the position IS the
         fold of the applied ``tags.move`` decisions (the ADR 0002 shape, on the
-        general tag mechanism). ``at`` folds only moves resolved at or before
-        that time, so history resolves exactly as it stood then.
+        general tag mechanism). No door writes a move any more, so the tags a
+        gate already holds stand where they were left. ``at`` folds only moves
+        resolved at or before that time, so history resolves exactly as it
+        stood then.
         """
         with self.borrow() as connection:
             rows = connection.execute(
@@ -2662,81 +2669,6 @@ class _Instances:
                 )
             current = str(proposal["to_version"])
         return current
-
-    def move_tag(
-        self, acting: Actor, *, address: str, tag: str, reason: str
-    ) -> Decision:
-        """Move a named instance tag to the version an address selects.
-
-        The move is a decision with who/why; the tag itself is never copied
-        and never stored as a pointer.
-        """
-        self._validate_segment(tag)
-        if tag.startswith("v") and tag[1:].isdigit():
-            raise ValueError(f"tag may not shadow a version selector: {tag!r}")
-        selection = self.select_instance(address)
-        instance, version = selection.instance, selection.version
-        previous = self.tag_position(kind=instance.kind, name=instance.name, tag=tag)
-        if previous == version.id:
-            raise ValueError(
-                f"tag {tag!r} already names {instance.kind}/{instance.name} "
-                f"version {version.id}"
-            )
-        held = self.authorize(
-            acting,
-            act="tags.move",
-            subject=f"{instance.kind}/{instance.name}",
-            resource_type="tag",
-            scope=instance.scope_id,
-            perform_only=True,
-        )
-        decision_id = format_address("decision", uuid4().hex)
-        now = utc_now()
-        proposal = {
-            "kind": instance.kind,
-            "instance": instance.name,
-            "tag": tag,
-            "from_version": previous,
-            "to_version": version.id,
-        }
-        application = {
-            "from_manifest": previous,
-            "to_manifest": version.id,
-            "applied_by": acting.id,
-        }
-        with self.borrow() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            authz = self.authorize(
-                acting,
-                act="tags.move",
-                subject=f"{instance.kind}/{instance.name}",
-                resource_type="tag",
-                scope=instance.scope_id,
-                perform_only=True,
-                connection=connection,
-                held=held,
-            )
-            self._insert_decision_row(
-                connection,
-                decision_id=decision_id,
-                act="tags.move",
-                subject=f"{instance.kind}/{instance.name}",
-                proposal=proposal,
-                status="resolved",
-                binding_status="exact",
-                scope_id=instance.scope_id,
-                acting=acting,
-                authorization=authz,
-                reason=reason,
-                created_at=now,
-                from_manifest=previous,
-                to_manifest=version.id,
-                resolution_option="move",
-                application=application,
-                resolved_at=now,
-            )
-            connection.commit()
-        return self.get_decision(decision_id)
 
     @staticmethod
     def _validate_instance_version(instance: Instance, version: Manifest) -> None:

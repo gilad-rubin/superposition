@@ -22,14 +22,16 @@ from sp import init_gate
 from sp.address import InstanceRef, VersionRef, parse_address
 from sp.records import (
     KnownPending,
-    PromotionProposal,
     RecordFilter,
     Resolution,
     InstanceVersion,
     Template,
     UnknownPending,
+    UpgradeProposal,
 )
 from sp.local import InProcessGate, InProcessGateServer, bearer_header
+
+from tests.historical import record_tag_move
 
 
 @node(output_name="answer")
@@ -193,63 +195,58 @@ def test_off_role_access_raises_naming_the_actual_role(world: ReadsWorld) -> Non
 # ---------------------------------------------------------------------------
 
 
-def _park_promotion(world: ReadsWorld) -> tuple[sp.Session, str]:
+def _park_upgrade(world: ReadsWorld) -> tuple[sp.Session, str]:
     maya = world.operator
     beacon = maya.scopes.create(
         parent=sp.ROOT, path="beacon", reason="t11 pending witness"
     )
-    ops = maya.scopes.create(parent=beacon, path="ops", reason="child scope")
     maya.layers.create(
-        name="beacon-config",
+        name="base-config",
         space="falsy-demo",
-        overrides={"flag": True},
-        reason="upper layer",
-        scope=beacon,
+        overrides={"escalation_threshold": 2},
+        reason="the shared base",
+        scope=sp.ROOT,
     )
-    maya.layers.create(
-        name="ops-config",
+    maya.edges.pin(
+        scope=beacon, target="layer/base-config@v1", reason="beacon pins the base"
+    )
+    maya.layers.set(
         space="falsy-demo",
         overrides={"escalation_threshold": 0},
-        reason="lower layer",
-        scope=ops,
+        reason="the base drops to zero",
+        scope=sp.ROOT,
     )
-    decision = maya.layers.promote(
-        space="falsy-demo",
-        field="escalation_threshold",
-        reason="good for the whole workspace",
-        scope=ops,
-    )
-    return maya, decision.id
+    (parked,) = maya.decisions.list(act="edges.upgrade", status="pending")
+    return maya, parked.id
 
 
 def test_pending_projects_known_acts_typed(world: ReadsWorld) -> None:
-    maya, decision_id = _park_promotion(world)
+    maya, decision_id = _park_upgrade(world)
     items = maya.pending()
-    promotion = next(item for item in items if item.decision == decision_id)
-    assert isinstance(promotion, KnownPending)
-    assert isinstance(promotion.payload, PromotionProposal)
-    assert promotion.act == "layers.promote"
+    upgrade = next(item for item in items if item.decision == decision_id)
+    assert isinstance(upgrade, KnownPending)
+    assert isinstance(upgrade.payload, UpgradeProposal)
+    assert upgrade.act == "edges.upgrade"
     # The typed payload carries the FALSY folded value exactly.
-    assert promotion.payload.field == "escalation_threshold"
-    assert promotion.payload.value == 0
-    assert promotion.payload.upper.instance == "beacon-config"
+    assert upgrade.payload.instance == "base-config"
+    assert upgrade.payload.diff == {"escalation_threshold": {"from": 2, "to": 0}}
 
 
 def test_unknown_act_arrives_raw_never_a_crash(
     world: ReadsWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    maya, decision_id = _park_promotion(world)
+    maya, decision_id = _park_upgrade(world)
     # An act outside the registry (a project-authored decision kind, a
     # future act) must arrive as UnknownPending with the raw payload intact.
     import sp.records as records
 
-    monkeypatch.delitem(records.PENDING_PAYLOADS, "layers.promote")
+    monkeypatch.delitem(records.PENDING_PAYLOADS, "edges.upgrade")
     items = maya.pending()
-    promotion = next(item for item in items if item.decision == decision_id)
-    assert isinstance(promotion, UnknownPending)
-    assert promotion.act == "layers.promote"
-    assert promotion.raw["field"] == "escalation_threshold"
-    assert promotion.raw["value"] == 0
+    upgrade = next(item for item in items if item.decision == decision_id)
+    assert isinstance(upgrade, UnknownPending)
+    assert upgrade.act == "edges.upgrade"
+    assert upgrade.raw["instance"] == "base-config"
+    assert upgrade.raw["diff"] == {"escalation_threshold": {"from": 2, "to": 0}}
 
 
 # ---------------------------------------------------------------------------
@@ -310,9 +307,8 @@ def test_typed_refs_are_accepted_everywhere_addresses_are(
     assert maya.instances.select(layer.at(1)).pin == layer.id
     assert maya.instances.select("sp://layer/base-config@v1").pin == layer.id
 
-    # A version record rides a tag move directly.
-    move = maya.tags.move(layer, "prod", reason="release v1")
-    assert move.status == "resolved"
+    # A tag an older gate moved still selects its version.
+    record_tag_move(world.data_dir, "layer/base-config@v1", "prod")
     assert maya.instances.select(layer.at_tag("prod")).pin == layer.id
 
     # resolve() takes refs too and returns the typed view.
@@ -359,27 +355,20 @@ def test_the_grammar_has_exactly_one_assembly_point() -> None:
 
 
 def test_decisions_list_filters_ride_the_wire(world: ReadsWorld) -> None:
-    maya, decision_id = _park_promotion(world)
-    move = maya.tags.move(
-        maya.layers.create(
-            name="other-layer",
-            space="falsy-demo",
-            overrides={"flag": False},
-            reason="unrelated decision noise",
-            scope=sp.ROOT,
-        ),
-        "prod",
-        reason="noise: a resolved tags.move decision",
+    maya, decision_id = _park_upgrade(world)
+    noise = maya.recall(
+        maya.instances.select("layer/base-config@v1").pin,
+        reason="noise: a resolved manifests.recall decision",
     )
-    assert move.status == "resolved"
+    assert noise.status == "resolved"
 
     world.requests.clear()
     world.bodies.clear()
-    pending = maya.decisions.list(act="layers.promote", status="pending")
-    # The response is PRE-FILTERED: only the parked promotion arrives.
+    pending = maya.decisions.list(act="edges.upgrade", status="pending")
+    # The response is PRE-FILTERED: only the parked upgrade arrives.
     assert [item.id for item in pending] == [decision_id]
     assert all(
-        item.act == "layers.promote" and item.status == "pending"
+        item.act == "edges.upgrade" and item.status == "pending"
         for item in pending
     )
     # The filter rode the request: one POST /query, no full-collection GET,
@@ -387,7 +376,7 @@ def test_decisions_list_filters_ride_the_wire(world: ReadsWorld) -> None:
     assert world.requests == [("POST", "/query")]
     body = world.bodies[0]
     assert body["record"] == "decision"
-    assert body["act"] == "layers.promote"
+    assert body["act"] == "edges.upgrade"
     assert body["status"] == "pending"
     assert body["include_records"] is True
 
@@ -395,7 +384,7 @@ def test_decisions_list_filters_ride_the_wire(world: ReadsWorld) -> None:
     response = httpx.post(
         f"{world.process.url}/query",
         headers=bearer_header(maya),
-        json={"record": "decision", "act": "layers.promote", "status": "pending"},
+        json={"record": "decision", "act": "edges.upgrade", "status": "pending"},
     )
     assert response.status_code == 200
     body = response.json()
@@ -404,7 +393,7 @@ def test_decisions_list_filters_ride_the_wire(world: ReadsWorld) -> None:
 
 
 def test_scope_filter_binds_server_side_as_the_subtree(world: ReadsWorld) -> None:
-    maya, decision_id = _park_promotion(world)
+    maya, decision_id = _park_upgrade(world)
     beacon = next(
         item for item in maya.scopes.list() if item.display_path == "/beacon"
     )

@@ -12,6 +12,7 @@ from projects.handbook_demo import demo_qa_space
 from sp import AuthorizationRefused, Conflict, UpgradeProposal
 from sp.records import Grant
 
+from tests.historical import record_tag_move
 from tests.test_scopes_and_tags import ROOT, ScopedWorld, scoped_world
 
 __all__ = ["scoped_world"]
@@ -45,9 +46,7 @@ def test_v7_track_follows_the_tag_pin_parks_a_suggestion(
         overrides={"top_k": 3},
         reason="the shared base configuration",
     )
-    maya.tags.move(
-        "layer/base-config@v1", "prod", reason="bless the base"
-    )
+    record_tag_move(scoped_world.data_dir, "layer/base-config@v1", "prod")
     rivka = maya.actors.add(reason="test: delegated grants",
         name="rivka",
         kind="human",
@@ -100,11 +99,9 @@ def test_v7_track_follows_the_tag_pin_parks_a_suggestion(
     assert suggestion.proposal.to_version == base_v2.id
     assert suggestion.proposal.diff == {"top_k": {"from": 3, "to": 2}}
 
-    # The tag moves — fed the layers.set RECEIPT directly (P9: the receipt
-    # names the minted version; nobody reassembles an address): the NEXT
-    # beacon mint folds the new version — and only the next mint; the
-    # earlier resolution is frozen.
-    maya.tags.move(base_v2, "prod", reason="promote the narrowing")
+    # The tag stands on v2: the NEXT beacon mint folds the new version — and
+    # only the next mint; the earlier resolution is frozen.
+    record_tag_move(scoped_world.data_dir, "layer/base-config@v2", "prod")
     tracked_after = runnable.configure(scope=beacon.id).resolution
     assert _folded_targets(tracked_after) == [base_v2.id]
     assert _selected(tracked_after, "top_k") == 2
@@ -172,9 +169,7 @@ def test_v7_track_pin_are_create_only_and_repoint_preserves_authorship(
         overrides={"top_k": 3},
         reason="the shared base configuration",
     )
-    maya.tags.move(
-        "layer/base-config@v1", "prod", reason="bless the base"
-    )
+    record_tag_move(scoped_world.data_dir, "layer/base-config@v1", "prod")
     rivka = maya.actors.add(
         reason="test: the repointing owner",
         name="rivka",
@@ -304,8 +299,9 @@ def test_p9_layers_set_receipt_names_the_minted_version(
     scoped_world: ScopedWorld,
 ) -> None:
     """P9: the layers.set receipt NAMES what was born — kind, instance,
-    version — and feeds tags.move directly (no address reassembly)."""
+    version — and feeds edges.pin directly (no address reassembly)."""
     maya = scoped_world.maya
+    atlas = maya.scopes.create(parent=ROOT, path="atlas", reason="onboard Atlas")
     maya.runnables.register("demo-qa", space=demo_qa_space, scope=ROOT)
     maya.layers.create(
         name="base-config",
@@ -323,9 +319,9 @@ def test_p9_layers_set_receipt_names_the_minted_version(
     assert receipt.kind == "layer"
     assert receipt.instance == "base-config"
     assert receipt.version == 2
-    moved = maya.tags.move(receipt, "prod", reason="release v2")
-    assert moved.to_manifest == receipt.id
-    assert maya.instances.select("layer/base-config@prod").pin == receipt.id
+    pinned = maya.edges.pin(scope=atlas.id, target=receipt, reason="Atlas pins v2")
+    assert pinned.selector == receipt.id
+    assert maya.instances.select(receipt).pin == receipt.id
 
 
 def test_p9_repoint_waits_for_the_pending_upgrade_decision(

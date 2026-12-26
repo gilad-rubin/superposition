@@ -2,10 +2,7 @@ from __future__ import annotations
 
 import os
 import re
-import hashlib
 import inspect
-import json
-import secrets
 import socket
 import sqlite3
 import subprocess
@@ -13,7 +10,6 @@ import sys
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -30,12 +26,12 @@ from openai.types.responses import (
     ResponseOutputText,
 )
 from openai.types.responses.response_prompt_param import ResponsePromptParam
-from phoenix.client import Client
 
 from projects.handbook_demo import (
     CITE_SOURCES_INSTRUCTION,
     HandbookJudge,
     HandbookSession as Gate,
+    content_with_case,
     handbook_agent_space,
     handbook_judge_space,
     load_serving_profile,
@@ -49,14 +45,10 @@ from hypster import HP
 import sp
 from sp import (
     AgentRun,
-    ApprovalRequired,
     AuthorizationRefused,
-    ComparisonRefusal,
     Conflict,
     Decision,
-    EvaluationDependencyError,
     Manifest,
-    GoldenAdmissionProposal,
     NotFound,
     StaleSubject,
     PhoenixBridge,
@@ -68,7 +60,6 @@ from sp.local import (
     InProcessGateServer,
     checkpoint_world,
     copy_world,
-    mutating_headers,
     session_credential,
     worker_identity,
 )
@@ -120,7 +111,6 @@ class PhoenixIdentity:
 class PhoenixWorld:
     url: str
     dan: PhoenixIdentity
-    machine: PhoenixIdentity
     process: subprocess.Popen[str]
 
 
@@ -209,13 +199,7 @@ def phoenix_world(tmp_path_factory: pytest.TempPathFactory) -> PhoenixWorld:
             email="dan@example.com",
             password="Dan-pass-1234!",
         )
-        machine = _create_phoenix_user(
-            url,
-            username="unmapped-machine",
-            email="machine@example.com",
-            password="Machine-pass-1234!",
-        )
-        yield PhoenixWorld(url=url, dan=dan, machine=machine, process=process)
+        yield PhoenixWorld(url=url, dan=dan, process=process)
     finally:
         process.terminate()
         process.wait(timeout=15)
@@ -257,12 +241,6 @@ def memory_golden_handbook_world(
     agent_actor = operator.actors.add(
         name="noam", kind="agent", role="agent", reason="golden-world ingest agent"
     )
-    operator.set_actor_alias(
-        expert_actor.actor.id,
-        system="phoenix",
-        alias="memory-dan-user",
-        reason="bind dan to his Phoenix identity",
-    )
     seed_world = World(
         data_dir=data_dir,
         operator=operator,
@@ -270,7 +248,6 @@ def memory_golden_handbook_world(
         agent=Gate(sp_world, agent_actor.credential),
         bridge=InMemoryBridge(
             project_name="memory-golden-world",
-            principal_user_id="memory-dan-user",
         ),
         phoenix=None,
         process=process,
@@ -312,7 +289,6 @@ def memory_world(
         agent=Gate(sp_world, memory_golden_handbook_world.agent_credential),
         bridge=InMemoryBridge(
             project_name=f"memory-{request.node.name}",
-            principal_user_id="memory-dan-user",
         ),
         phoenix=None,
         process=process,
@@ -351,12 +327,6 @@ def golden_handbook_world(
     )
     agent_actor = operator.actors.add(
         name="noam", kind="agent", role="agent", reason="golden-world ingest agent"
-    )
-    operator.set_actor_alias(
-        expert_actor.actor.id,
-        system="phoenix",
-        alias=phoenix_world.dan.user_id,
-        reason="bind dan to his Phoenix identity",
     )
     seed_world = World(
         data_dir=data_dir,
@@ -670,204 +640,28 @@ def test_every_run_records_the_exact_knowledge_base_version_it_used(
     assert after.resolution != answer.resolution
 
 
-def _park_golden(
+def propose_case(
     agent: Gate,
-    reader: Gate,
+    bridge: PhoenixBridge,
     *,
-    instance: str,
     source_trace_id: str,
     expected_answer: str,
     reason: str,
 ) -> Decision:
-    with pytest.raises(ApprovalRequired) as parked:
-        agent.propose_golden(
-            instance=instance,
-            source_trace_id=source_trace_id,
+    test_set = agent.instances.select("test-set/handbook-goldens")
+    return test_set.propose(
+        content=content_with_case(
+            test_set.content(),
+            bridge.answer_trace(source_trace_id),
             expected_answer=expected_answer,
-            reason=reason,
-        )
-    assert parked.value.context is not None
-    assert parked.value.context["reason"] == "approval_required"
-    assert parked.value.decision.id == parked.value.context["access_request"]["id"]
-    return reader.decision(parked.value.decision.id)
+            proposing_actor=agent.me.actor.id,
+        ),
+        reason=reason,
+    )
 
 
 @pytest.mark.acceptance
-def test_k1_k2_k3_verdict_authorship_mapping_and_subject_integrity(
-    world: World,
-) -> None:
-    answer = _bad_answer(world)
-    verdict = world.expert.file_verdict(
-        trace_id=answer.trace_id,
-        correct=False,
-        unsafe_omission=True,
-        note="The answer omitted the runbook's explicit credit amount.",
-    )
-
-    assert verdict.id
-    assert verdict.trace_id == answer.trace_id
-    assert verdict.correct is False
-    assert verdict.unsafe_omission is True
-    assert verdict.note == "The answer omitted the runbook's explicit credit amount."
-    assert verdict.source == "human"
-    dan = next(actor for actor in world.operator.list_actors() if actor.name == "dan")
-    assert verdict.actor == dan.id
-
-    repeated = world.expert.file_verdict(
-        trace_id=answer.trace_id,
-        correct=True,
-        unsafe_omission=False,
-        note="Dan corrected his review.",
-    )
-    assert repeated.id == verdict.id
-    mapped = world.expert.verdicts(answer.trace_id)
-    assert len(mapped) == 1
-    assert mapped[0].id == verdict.id
-    assert mapped[0].correct is True
-
-    root = next(
-        span
-        for span in world.bridge.wait_for_trace(
-            trace_id=answer.trace_id, timeout=3
-        ).spans
-        if not span.parent_id
-    )
-    machine_client = Client(
-        base_url=world.phoenix.url,
-        api_key=world.phoenix.machine.api_key,
-    )
-    machine_annotation = machine_client.spans.add_span_annotation(
-        span_id=root.id,
-        annotation_name="expert-verdict",
-        annotator_kind="HUMAN",
-        label="incorrect",
-        score=0.0,
-        explanation="Unmapped external reviewer.",
-        metadata={"unsafe_omission": False},
-        identifier="unmapped-external-reviewer",
-        sync=True,
-    )
-    assert machine_annotation is not None
-
-    verdicts = world.expert.verdicts(answer.trace_id)
-    assert [(item.source, item.actor) for item in verdicts] == [
-        ("human", dan.id),
-        ("machine", None),
-    ]
-    assert {item.id for item in verdicts} == {verdict.id, machine_annotation["id"]}
-
-    with pytest.raises(AuthorizationRefused, match="actor .*verdicts.file.*missing"):
-        world.agent.file_verdict(
-            trace_id=answer.trace_id,
-            correct=False,
-            unsafe_omission=True,
-            note="agent attempts expert judgment",
-        )
-    with pytest.raises(Conflict, match="trace"):
-        world.expert.file_verdict(
-            trace_id="0" * 32,
-            correct=False,
-            unsafe_omission=True,
-            note="unknown subject",
-        )
-
-
-@pytest.mark.acceptance
-def test_k3_rejects_other_project_rootless_and_caller_authorship_fields(
-    world: World,
-) -> None:
-    answer = _bad_answer(world)
-    assert set(inspect.signature(world.expert.file_verdict).parameters) == {
-        "trace_id",
-        "correct",
-        "unsafe_omission",
-        "note",
-    }
-    spoofed = httpx.post(
-        f"{world.process.url}/verdicts",
-        headers=mutating_headers(world.expert),
-        json={
-            "trace_id": answer.trace_id,
-            "correct": False,
-            "unsafe_omission": True,
-            "note": "attempt caller-supplied authorship",
-            "user_id": world.phoenix.machine.user_id,
-            "actor": "sp://actor/attacker",
-            "span_id": "attacker-selected-span",
-            "identifier": "attacker-idempotency-key",
-            "annotator_kind": "HUMAN",
-            "metadata": {"forged": True},
-        },
-        timeout=10,
-    )
-    assert spoofed.status_code == 422
-    assert world.expert.verdicts(answer.trace_id) == []
-
-    other = PhoenixBridge(
-        world.phoenix.url,
-        project_name=f"{world.bridge.project_name}-other",
-        api_key=world.phoenix.dan.api_key,
-    )
-    with other.stamp(
-        "handbook-agent.run",
-        resolution=answer.resolution,
-        content=answer.content,
-        inputs={"question": QUESTION, "end_user_id": END_USER_ID},
-    ) as other_root:
-        with other.stamp(
-            "handbook-agent.result",
-            resolution=answer.resolution,
-            content=answer.content,
-            inputs={"question": QUESTION, "end_user_id": END_USER_ID},
-        ) as result_span:
-            result_span.set_attribute("output.value", "other-project answer")
-        other_trace_id = format(other_root.get_span_context().trace_id, "032x")
-    with pytest.raises(Conflict, match="not present.*project"):
-        world.expert.file_verdict(
-            trace_id=other_trace_id,
-            correct=False,
-            unsafe_omission=True,
-            note="wrong project",
-        )
-
-    rootless_trace_id = secrets.token_hex(16)
-    now = datetime.now(timezone.utc).isoformat()
-    Client(
-        base_url=world.phoenix.url,
-        api_key=world.phoenix.dan.api_key,
-    ).spans.log_spans(
-        project_identifier=world.bridge.project_name,
-        spans=[
-            {
-                "name": "handbook-agent.result",
-                "context": {
-                    "trace_id": rootless_trace_id,
-                    "span_id": secrets.token_hex(8),
-                },
-                "parent_id": secrets.token_hex(8),
-                "span_kind": "CHAIN",
-                "start_time": now,
-                "end_time": now,
-                "status_code": "OK",
-                "attributes": {
-                    "sp.resolution": answer.resolution,
-                    "sp.content": answer.content,
-                    "output.value": "rootless answer",
-                },
-            }
-        ],
-    )
-    with pytest.raises(Conflict, match="0 root spans"):
-        world.expert.file_verdict(
-            trace_id=rootless_trace_id,
-            correct=False,
-            unsafe_omission=True,
-            note="root cannot be identified",
-        )
-
-
-@pytest.mark.acceptance
-def test_k4_k5_agent_proposes_and_restarted_expert_admits_exact_golden(
+def test_k4_k5_agent_proposes_and_restarted_expert_publishes_exact_case(
     world: World, gate_server: InProcessGateServer
 ) -> None:
     answer = _bad_answer(world)
@@ -884,30 +678,20 @@ def test_k4_k5_agent_proposes_and_restarted_expert_admits_exact_golden(
     assert isinstance(version_1, Manifest)
     assert world.expert.test_set(version_1.id).goldens == []
 
-    decision = _park_golden(
+    decision = propose_case(
         world.agent,
-        world.operator,
-        instance="handbook-goldens",
+        world.bridge,
         source_trace_id=answer.trace_id,
         expected_answer="The runbook specifies Service credit 5 USD/seat by EOD.",
         reason="retain the unsafe omission as a regression case",
     )
     assert isinstance(decision, Decision)
     assert decision.status == "pending"
-    assert decision.act == "test-sets.admit-golden"
+    assert decision.act == "instances.publish"
     assert decision.subject == "handbook-goldens"
-    assert isinstance(decision.proposal, GoldenAdmissionProposal)
-    assert decision.proposal.current_instance_version == version_1.id
-    assert decision.proposal.options == ["approve", "retire"]
-    assert len(decision.proposal.proposed_content_digest) == 64
-    proposed = decision.proposal.golden
-    canonical_proposed = json.dumps(
-        proposed, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
-    assert (
-        decision.proposal.proposed_content_digest
-        == hashlib.sha256(canonical_proposed.encode("utf-8")).hexdigest()
-    )
+    assert decision.from_manifest == version_1.id
+    assert decision.to_manifest is not None
+    (proposed,) = world.expert.content(decision.to_manifest)["items"]
     assert proposed["source_trace_id"] == answer.trace_id
     assert proposed["question"] == QUESTION
     assert proposed["observed_answer"].startswith(
@@ -921,22 +705,20 @@ def test_k4_k5_agent_proposes_and_restarted_expert_admits_exact_golden(
     assert proposed["proposing_actor"] == next(
         actor.id for actor in world.operator.list_actors() if actor.name == "noam"
     )
-    assert proposed["admission_decision"] == decision.id
     assert world.expert.test_set(version_1.id).goldens == []
 
     with pytest.raises(
-        AuthorizationRefused, match="actor .*test-sets.admit-golden.*missing"
+        AuthorizationRefused, match="actor .*instances.publish.*missing"
     ):
         world.agent.instances.select("test-set/handbook-goldens").decide(
             decision.id,
-            option="approve",
-            reason="agent attempts admission",
+            option="publish",
+            reason="agent attempts to publish",
         )
 
-    stale_decision = _park_golden(
+    stale_decision = propose_case(
         world.agent,
-        world.operator,
-        instance="handbook-goldens",
+        world.bridge,
         source_trace_id=answer.trace_id,
         expected_answer="A different proposed correction.",
         reason="create a competing exact proposal from v1",
@@ -945,8 +727,8 @@ def test_k4_k5_agent_proposes_and_restarted_expert_admits_exact_golden(
     assert stale_decision.to_manifest != decision.to_manifest
     version_2 = world.expert.instances.select("test-set/handbook-goldens").decide(
         decision.id,
-        option="approve",
-        reason="admit the regression case",
+        option="publish",
+        reason="publish the regression case",
     )
     assert isinstance(version_2, Manifest)
     with sqlite3.connect(world.data_dir / "gate.db") as connection:
@@ -968,8 +750,8 @@ def test_k4_k5_agent_proposes_and_restarted_expert_admits_exact_golden(
         with pytest.raises(StaleSubject, match="stale"):
             fresh_expert.instances.select("test-set/handbook-goldens").decide(
                 stale_decision.id,
-                option="approve",
-                reason="attempt stale admission after restart",
+                option="publish",
+                reason="attempt stale publication after restart",
             )
         current_after_refusal = next(
             item
@@ -1000,27 +782,26 @@ def test_k4_k5_agent_proposes_and_restarted_expert_admits_exact_golden(
         with pytest.raises(Conflict, match="already resolved"):
             fresh_expert.instances.select("test-set/handbook-goldens").decide(
                 decision.id,
-                option="approve",
-                reason="attempt duplicate admission",
+                option="publish",
+                reason="attempt duplicate publication",
             )
         with pytest.raises(Conflict, match="not found"):
             fresh_expert.instances.select("test-set/handbook-goldens").decide(
                 "sp://decision/fabricated",
-                option="approve",
-                reason="attempt fabricated admission",
+                option="publish",
+                reason="attempt fabricated publication",
             )
         fresh_agent = Gate(fresh_sp, session_credential(world.agent))
-        rejected_proposal = _park_golden(
+        rejected_proposal = propose_case(
             fresh_agent,
-            fresh_expert,
-            instance="handbook-goldens",
+            world.bridge,
             source_trace_id=answer.trace_id,
             expected_answer="A rejected alternative answer.",
             reason="propose a case the expert should reject",
         )
         rejected = fresh_expert.instances.select("test-set/handbook-goldens").decide(
             rejected_proposal.id,
-            option="retire",
+            option="keep",
             reason="do not add this example",
         )
         assert isinstance(rejected, Manifest)
@@ -1039,7 +820,7 @@ def test_k4_k5_agent_proposes_and_restarted_expert_admits_exact_golden(
         restarted.wait(timeout=10)
 
 
-def _admit_one_golden(world: World):
+def _publish_one_case(world: World):
     answer = _bad_answer(world)
     registered = world.expert.runnable("handbook-agent", space=handbook_agent_space)
     kb_name, profile_values = split_serving_profile(load_serving_profile())
@@ -1053,29 +834,28 @@ def _admit_one_golden(world: World):
         reason="birth the empty handbook regression set",
     )
     assert isinstance(version_1, Manifest)
-    decision = _park_golden(
+    decision = propose_case(
         world.agent,
-        world.operator,
-        instance="handbook-goldens",
+        world.bridge,
         source_trace_id=answer.trace_id,
         expected_answer="The runbook specifies Service credit 5 USD/seat by EOD.",
         reason="retain one deterministic regression case",
     )
     version_2 = world.expert.instances.select("test-set/handbook-goldens").decide(
         decision.id,
-        option="approve",
-        reason="admit the regression case",
+        option="publish",
+        reason="publish the regression case",
     )
     assert isinstance(version_2, Manifest)
     return answer, registered, version_1, version_2
 
 
 @pytest.mark.acceptance
-def test_k6_k7_k8_k9_k10_frozen_evaluation_and_confounded_refusal(
+def test_k6_k7_k8_evaluation_stays_frozen(
     world: World,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source_answer, registered, empty_version, test_set_version = _admit_one_golden(
+    source_answer, registered, empty_version, test_set_version = _publish_one_case(
         world
     )
     run_upload(
@@ -1182,102 +962,22 @@ def test_k6_k7_k8_k9_k10_frozen_evaluation_and_confounded_refusal(
         assert answer_trace.content == evaluation.cases[0].answer_content
         assert answer_trace.resolution == evaluation.target_resolution
 
-    comparison = world.operator.compare_evaluations(
-        baseline, candidate, metric="correctness"
-    )
-    assert comparison.changed_parameter.model_dump() == {
-        "path": "index",
-        "before": "default",
-        "after": "alternate",
-    }
-    assert [item.model_dump() for item in comparison.cases] == [
-        {
-            "golden_id": baseline.cases[0].golden_id,
-            "before": False,
-            "after": True,
-            "movement": "improved",
-            "metric": "correctness",
-        }
-    ]
-
-    world.expert.file_verdict(
-        trace_id=source_answer.trace_id,
-        correct=True,
-        unsafe_omission=False,
-        note="A later annotation edit must not refold the evaluation.",
-    )
-    second_decision = _park_golden(
+    second_decision = propose_case(
         world.agent,
-        world.operator,
-        instance="handbook-goldens",
+        world.bridge,
         source_trace_id=source_answer.trace_id,
         expected_answer="A second expected answer.",
         reason="move the current test set after the frozen evaluation",
     )
     version_3 = world.expert.instances.select("test-set/handbook-goldens").decide(
         second_decision.id,
-        option="approve",
-        reason="admit after the frozen evaluation",
+        option="publish",
+        reason="publish after the frozen evaluation",
     )
     assert isinstance(version_3, Manifest)
     assert version_3.id != test_set_version.id
     assert world.bridge.evaluation(baseline.trace_id) == baseline
 
-    different_test_set = registered.evaluate(
-        target_values={
-            "index": "alternate",
-            "use_citations": False,
-            "retrieval_limit": 1,
-        },
-        test_set_version=version_3.id,
-        judge=judge,
-        judge_values=None,
-        profile="demo-workspace",
-        bridge=world.bridge,
-        model_provider=BoundaryModelProvider(None),
-    )
-    with pytest.raises(EvaluationDependencyError, match="test-set version pins differ"):
-        world.operator.compare_evaluations(
-            baseline, different_test_set, metric="correctness"
-        )
-
-    confounded = registered.evaluate(
-        target_values={
-            "index": "alternate",
-            "use_citations": True,
-            "retrieval_limit": 1,
-        },
-        test_set_version=test_set_version.id,
-        judge=judge,
-        judge_values=None,
-        profile="demo-workspace",
-        bridge=world.bridge,
-        model_provider=BoundaryModelProvider(None),
-    )
-    with pytest.raises(ComparisonRefusal) as refusal:
-        world.operator.compare_evaluations(baseline, confounded, metric="correctness")
-    assert [change.model_dump() for change in refusal.value.changes] == [
-        {"path": "index", "before": "default", "after": "alternate"},
-        {"path": "use_citations", "before": False, "after": True},
-    ]
-
-    exact_judge_eval = registered.evaluate(
-        target_values={
-            "index": "alternate",
-            "use_citations": False,
-            "retrieval_limit": 1,
-        },
-        test_set_version=test_set_version.id,
-        judge=judge,
-        judge_values={"mode": "exact"},
-        profile="demo-workspace",
-        bridge=world.bridge,
-        model_provider=BoundaryModelProvider(None),
-    )
-    with pytest.raises(EvaluationDependencyError, match="judge resolution pins differ"):
-        world.operator.compare_evaluations(
-            baseline, exact_judge_eval, metric="correctness"
-        )
     with pytest.raises(Conflict, match="empty"):
         registered.evaluate(
             target_values={"index": "default", "use_citations": False},

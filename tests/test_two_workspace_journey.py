@@ -33,6 +33,8 @@ from sp import AuthorizationRefused, Manifest, init_gate
 from sp.records import Grant
 from sp.local import InMemoryBridge, InProcessGate, InProcessGateServer
 
+from tests.historical import record_tag_move
+
 ROOT = "sp://scope/root"
 
 BEACON_DOCUMENTS = (
@@ -151,7 +153,7 @@ def test_v11_two_workspace_journey(journey_world: JourneyWorld) -> None:
         reason="the seventh base version",
     )
     assert base_v7.version == 7
-    maya.tags.move(base_v7, "prod", reason="release v7")
+    record_tag_move(journey_world.data_dir, "layer/base-config@v7", "prod")
 
     beacon_v1 = maya.layers.create(
         name="beacon-config",
@@ -305,16 +307,10 @@ def test_v11_two_workspace_journey(journey_world: JourneyWorld) -> None:
 
     # ------------------------------------------------------------------
     # Story 1 — Dan changes the Ops routing layer: a recorded act at
-    # beacon/ops, cascade changes only under that node, impact says
-    # "2 Ops cases · 0 billing · 0 atlas", live serving unchanged
-    # until Beacon's next ship.
+    # beacon/ops, cascade changes only under that node, live serving
+    # unchanged until Beacon's next ship.
     # ------------------------------------------------------------------
     ops_case_one = dan_routing.configure(scope=ops.id).resolution
-    ops_case_two = dan_routing.configure(
-        scope=ops.id, values={"shift": "night"}
-    ).resolution
-    billing_case = maya_routing.configure(scope=billing.id).resolution
-    atlas_case = rivka_routing.configure(scope=atlas.id).resolution
     fold_billing_before = maya.runnables["routing"].overrides(scope=billing.id)
     fold_atlas_before = maya.runnables["routing"].overrides(scope=atlas.id)
     served_before = maya.resolve(ops_case_one.id)
@@ -334,14 +330,6 @@ def test_v11_two_workspace_journey(journey_world: JourneyWorld) -> None:
     assert maya.runnables["routing"].overrides(scope=ops.id).values["escalation_threshold"] == 2
     assert maya.runnables["routing"].overrides(scope=billing.id) == (fold_billing_before)
     assert maya.runnables["routing"].overrides(scope=atlas.id) == fold_atlas_before
-
-    # Impact: 2 Ops cases · 0 billing · 0 atlas.
-    report = maya.impact(ops.id)
-    assert report.layers == ["layer/ops-config"]
-    assert {ops_case_one.id, ops_case_two.id} <= set(report.resolutions)
-    assert billing_case.id not in report.resolutions
-    assert atlas_case.id not in report.resolutions
-    assert report.count == 2
 
     # Live serving is unchanged until Beacon's next ship: what was
     # minted is sealed — the layer edit reaches only the NEXT draft.
@@ -401,7 +389,7 @@ def test_v11_two_workspace_journey(journey_world: JourneyWorld) -> None:
         reason="the base narrows",
     )
     assert base_v8.version == 8
-    maya.tags.move(base_v8, "prod", reason="release v8")
+    record_tag_move(journey_world.data_dir, "layer/base-config@v8", "prod")
 
     # Beacon inherits into its next draft — the tag it tracks moved.
     beacon_next = maya_routing.configure(scope=billing.id).resolution

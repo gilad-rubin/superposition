@@ -480,7 +480,7 @@ def test_k4_exact_transition_stale_refuses_without_mutation(tmp_path: Path) -> N
     )
     first = store.propose_transition(
         expert,
-        act="test-sets.admit-golden",
+        act="test-sets.retire-golden",
         subject="handbook-goldens",
         proposal={
             "current_instance_version": start.id,
@@ -488,11 +488,11 @@ def test_k4_exact_transition_stale_refuses_without_mutation(tmp_path: Path) -> N
         },
         from_manifest=start.id,
         to_manifest=target_a.id,
-        reason="admit a",
+        reason="retire a",
     )
     second = store.propose_transition(
         expert,
-        act="test-sets.admit-golden",
+        act="test-sets.retire-golden",
         subject="handbook-goldens",
         proposal={
             "current_instance_version": start.id,
@@ -500,19 +500,19 @@ def test_k4_exact_transition_stale_refuses_without_mutation(tmp_path: Path) -> N
         },
         from_manifest=start.id,
         to_manifest=target_b.id,
-        reason="admit b",
+        reason="retire b",
     )
     selection = InstanceWritePin(
         kind="test-set", name="handbook-goldens", version=start.id
     )
     store.apply_decision(
-        expert, decision_id=first.id, option="approve", selection=selection
+        expert, decision_id=first.id, option="retire", selection=selection
     )
     with sqlite3.connect(tmp_path / "gate.db") as connection:
         rows_before = connection.execute("SELECT COUNT(*) FROM manifests").fetchone()[0]
     with pytest.raises(GateRefusal, match="stale"):
         store.apply_decision(
-            expert, decision_id=second.id, option="approve", selection=selection
+            expert, decision_id=second.id, option="retire", selection=selection
         )
     with sqlite3.connect(tmp_path / "gate.db") as connection:
         assert (
@@ -636,7 +636,7 @@ def test_k9_authzen_models_serialize_the_standard_shape() -> None:
         subject=AuthorizationSubject(
             type="actor", id="sp://actor/dan", properties={"role": "expert"}
         ),
-        action=AuthorizationAction(name="test-sets.admit-golden"),
+        action=AuthorizationAction(name="test-sets.retire-golden"),
         resource=AuthorizationResource(type="instance", id="handbook-goldens"),
     )
     assert request.model_dump(mode="json", exclude_none=True) == {
@@ -645,7 +645,7 @@ def test_k9_authzen_models_serialize_the_standard_shape() -> None:
             "id": "sp://actor/dan",
             "properties": {"role": "expert"},
         },
-        "action": {"name": "test-sets.admit-golden"},
+        "action": {"name": "test-sets.retire-golden"},
         "resource": {"type": "instance", "id": "handbook-goldens"},
     }
     response = AuthorizationResponse(
@@ -792,7 +792,7 @@ def test_k9_injected_pdp_controls_authorization_and_receipts_are_retained(
     )
     decision = store.propose_transition(
         receipt.actor,
-        act="test-sets.admit-golden",
+        act="test-sets.retire-golden",
         subject="subject",
         proposal={},
         from_manifest=start.id,
@@ -802,7 +802,7 @@ def test_k9_injected_pdp_controls_authorization_and_receipts_are_retained(
     applied = store.apply_decision(
         receipt.actor,
         decision_id=decision.id,
-        option="approve",
+        option="retire",
         selection=InstanceWritePin(kind="test-set", name="subject", version=start.id),
     )
     retained = store.get_decision(decision.id)
@@ -817,7 +817,7 @@ def test_k9_injected_pdp_controls_authorization_and_receipts_are_retained(
             "id": receipt.actor.id,
             "properties": {"kind": "agent", "role": "agent"},
         },
-        "action": {"name": "test-sets.admit-golden"},
+        "action": {"name": "test-sets.retire-golden"},
         "resource": {
             "type": "scope",
             "id": "sp://scope/root",

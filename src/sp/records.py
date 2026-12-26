@@ -1039,22 +1039,6 @@ class ScopeFold(Record):
         }
 
 
-class ImpactReport(Record):
-    """What folds through one scope node's layers.
-
-    `layers` are the layer instance addresses attached at the node;
-    `resolutions` are the minted resolutions whose provenance folds through
-    any version of those layers; `instances` were born from an affected
-    resolution.
-    """
-
-    scope: str
-    layers: list[str]
-    resolutions: list[str]
-    instances: list[str]
-    count: int
-
-
 RecordPlane = Literal["manifest", "decision", "instance"]
 
 
@@ -1601,7 +1585,7 @@ class PromotionStep(Record):
 
 
 class PromotionProposal(Record):
-    """The layers.promote proposal: move one override one layer up."""
+    """The proposal a recorded ``layers.promote`` decision holds; no door writes one any more."""
 
     kind: str
     space: str
@@ -1638,7 +1622,7 @@ class SetLiveProposal(Record):
 
 
 class GoldenAdmissionProposal(Record):
-    """The test-sets.admit-golden proposal: one curated case for the set."""
+    """The proposal a recorded ``test-sets.admit-golden`` decision holds; no door writes one any more."""
 
     instance: str
     golden: Json
@@ -1953,19 +1937,6 @@ class Trace(Record):
     spans: list[TraceSpan]
 
 
-class Verdict(Record):
-    id: str
-    trace_id: str
-    span_id: str
-    correct: bool
-    unsafe_omission: bool
-    note: str
-    source: Literal["human", "machine"]
-    actor: str | None
-    external_user_id: str | None
-    population: Literal["curated", "production"]
-
-
 class AnswerTrace(Record):
     trace_id: str
     question: str
@@ -1983,7 +1954,7 @@ class Golden(Record):
     answer_resolution: str
     answer_content: list[str]
     proposing_actor: str
-    admission_decision: str
+    admission_decision: str | None = None
     origin: GoldenOrigin
 
     @property
@@ -2092,28 +2063,6 @@ class EvaluationGroup(Record):
     effective_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
     resolution_ids: list[str]
     trace_ids: list[str]
-
-
-class ParameterChange(Record):
-    path: str
-    before: Any
-    after: Any
-
-
-class CaseMovement(Record):
-    golden_id: str
-    before: bool
-    after: bool
-    movement: Literal["improved", "regressed", "unchanged"]
-    metric: str
-
-
-class EvaluationComparison(Record):
-    baseline_trace_id: str
-    candidate_trace_id: str
-    changed_parameter: ParameterChange
-    cases: list[CaseMovement]
-    configuration_groups: list[EvaluationGroup]
 
 
 class CompatVerdict(Record):

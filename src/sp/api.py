@@ -45,7 +45,7 @@ from sp.errors import (
     StaleSubject,
     StoreMoved,
 )
-from sp.evaluation import compare_evaluations, group_evaluations
+from sp.evaluation import group_evaluations
 from sp.mint import (
     ContentBindingDeclaration,
     ResolvedContentBinding,
@@ -71,7 +71,6 @@ from sp.records import (
     DoorPointer,
     Edge,
     Evaluation,
-    EvaluationComparison,
     EvaluationGroup,
     CompatReport,
     CompatVerdict,
@@ -81,7 +80,6 @@ from sp.records import (
     Exploration,
     ExploredParameter,
     Grant,
-    ImpactReport,
     Instance,
     InstanceSelection,
     InstanceVersion,
@@ -117,7 +115,6 @@ from sp.records import (
     TestSetVersion,
     Trace,
     UnknownPending,
-    Verdict,
     pending_view,
     reject_manifest_behavior,
 )
@@ -507,7 +504,6 @@ class Session:
     scopes: Scopes
     layers: Layers
     edges: Edges
-    tags: Tags
     actors: Actors
     acts: Acts
     permission_templates: PermissionTemplates
@@ -523,7 +519,6 @@ class Session:
         object.__setattr__(self, "scopes", Scopes(self))
         object.__setattr__(self, "layers", Layers(self))
         object.__setattr__(self, "edges", Edges(self))
-        object.__setattr__(self, "tags", Tags(self))
         object.__setattr__(self, "actors", Actors(self))
         object.__setattr__(self, "acts", Acts(self))
         object.__setattr__(self, "permission_templates", PermissionTemplates(self))
@@ -666,15 +661,6 @@ class Session:
                     "four_eyes": four_eyes,
                     "reason": reason,
                 },
-            )
-        )
-
-    def impact(self, scope: ScopeLike) -> ImpactReport:
-        return ImpactReport.model_validate(
-            self._request(
-                "GET",
-                "/scopes/impact",
-                params={"scope": _scope_id(scope, parameter="impact scope=")},
             )
         )
 
@@ -876,15 +862,12 @@ class Session:
         question: TableQuestion | None = None,
         option: str,
         reason: str,
-        edits: Json | None = None,
         answer: Json | None = None,
     ) -> Manifest | Decision:
         """Resolve a pending Decision or decide one pulled table question."""
         if (decision is None) == (question is None):
             raise TypeError("decide() requires exactly one of decision or question")
         if question is not None:
-            if edits is not None:
-                raise TypeError("decide(question=...) does not accept edits")
             options = question.ask.options
             return Decision.model_validate(
                 self._request(
@@ -908,7 +891,6 @@ class Session:
             option=option,
             reason=reason,
             selection=None,
-            edits=edits,
             answer=answer,
         )
 
@@ -919,15 +901,12 @@ class Session:
         option: str,
         reason: str,
         selection: InstanceHandle | None,
-        edits: Json | None = None,
         answer: Json | None = None,
     ) -> Manifest | Decision:
         decision_id = decision.id if isinstance(decision, Decision) else decision
         payload: Json = {"option": option, "reason": reason}
         if selection is not None:
             payload["selection"] = selection.write_pin.model_dump(mode="json")
-        if edits is not None:
-            payload["edits"] = edits
         if answer is not None:
             payload["answer"] = answer
         result = self._request(
@@ -940,53 +919,6 @@ class Session:
         except ValidationError:
             pass
         return Manifest.from_wire(result)
-
-    def file_verdict(
-        self,
-        *,
-        trace_id: str,
-        correct: bool,
-        unsafe_omission: bool,
-        note: str,
-    ) -> Verdict:
-        return Verdict.model_validate(
-            self._request(
-                "POST",
-                "/verdicts",
-                json={
-                    "trace_id": trace_id,
-                    "correct": correct,
-                    "unsafe_omission": unsafe_omission,
-                    "note": note,
-                },
-            )
-        )
-
-    def verdicts(self, trace_id: str) -> list[Verdict]:
-        return [
-            Verdict.model_validate(row)
-            for row in self._request("GET", "/verdicts", params={"trace_id": trace_id})
-        ]
-
-    def propose_golden(
-        self,
-        *,
-        instance: str,
-        source_trace_id: str,
-        expected_answer: str,
-        reason: str,
-    ) -> Decision:
-        return Decision.model_validate(
-            self._request(
-                "POST",
-                f"/test-sets/{instance}/golden-proposals",
-                json={
-                    "source_trace_id": source_trace_id,
-                    "expected_answer": expected_answer,
-                    "reason": reason,
-                },
-            )
-        )
 
     def test_set(self, manifest_id: str) -> TestSetVersion:
         return TestSetVersion.model_validate(
@@ -1128,13 +1060,6 @@ class Session:
                     ),
                 },
             )
-        )
-
-    def compare_evaluations(
-        self, baseline: Evaluation, candidate: Evaluation, *, metric: str
-    ) -> EvaluationComparison:
-        return compare_evaluations(
-            baseline, candidate, resolve=self.resolve, metric=metric
         )
 
     def group_evaluations(self, evaluations: list[Evaluation]) -> list[EvaluationGroup]:
@@ -1546,31 +1471,6 @@ class Layers:
             )
         ).as_instance_version()
 
-    def promote(
-        self,
-        *,
-        space: str,
-        field: str,
-        reason: str,
-        scope: ScopeLike | None = None,
-    ) -> Decision:
-        return Decision.model_validate(
-            self.session._request(
-                "POST",
-                "/layers/promote",
-                json={
-                    "scope": _bind_scope(
-                        self._scope,
-                        _optional_scope(scope, "layers.promote"),
-                        verb="layers.promote",
-                    ),
-                    "space": space,
-                    "field": field,
-                    "reason": reason,
-                },
-            )
-        )
-
 
 class Edges:
     """Authenticated collection for cross-layer references and their modes.
@@ -1707,50 +1607,6 @@ class Edges:
             Edge.model_validate(row)
             for row in self.session._request("GET", "/edges", params=params)
         ]
-
-
-class Tags:
-    """Authenticated collection for named tags — every move is a decision.
-
-    Writes stay on the session (a record carries no credential): the thing
-    being tagged arrives as the record/handle itself, or as a str address
-    in the one ``kind/name[@selector]`` grammar — call sites never
-    assemble addresses out of f-strings.
-    """
-
-    def __init__(self, session: Session) -> None:
-        self.session = session
-
-    def move(
-        self,
-        record_or_ref: str
-        | Instance
-        | InstanceVersion
-        | InstanceRef
-        | VersionRef
-        | InstanceHandle,
-        tag: str,
-        *,
-        reason: str,
-    ) -> Decision:
-        """Move ``tag`` onto the version the record/handle/address names."""
-        return Decision.model_validate(
-            self.session._request(
-                "POST",
-                "/tags/move",
-                json={
-                    "address": (
-                        record_or_ref.version.address
-                        if isinstance(record_or_ref, InstanceHandle)
-                        else _record_address(
-                            record_or_ref, parameter="tags.move record_or_ref="
-                        )
-                    ),
-                    "tag": tag,
-                    "reason": reason,
-                },
-            )
-        )
 
 
 class ScopedSession:
@@ -2553,11 +2409,10 @@ class InstanceHandle:
         *,
         option: str,
         reason: str,
-        edits: Json | None = None,
     ) -> Manifest:
         """Resolve a pending Decision against this handle's pinned version."""
         resolved = self.session._decide(
-            decision, option=option, reason=reason, selection=self, edits=edits
+            decision, option=option, reason=reason, selection=self
         )
         if not isinstance(resolved, Manifest):
             raise Conflict("an instance selection cannot resolve an interrupt")

@@ -52,7 +52,6 @@ test("T2 screens render live; spans match the wire; the graph frame is sealed", 
     ["/library", "text=runbook-ingest"],
     ["/chat", "text=chatting with"],
     ["/run", "text=Operations"],
-    ["/experiments", "text=📌 baseline"],
   ];
   for (const [route, marker] of walk) {
     await page.goto(`${BASE}${route}`);

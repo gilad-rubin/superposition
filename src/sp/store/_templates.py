@@ -300,9 +300,8 @@ class _Templates:
                 if mode == "track":
                     raise ValueError(
                         "template carries a track edge to an in-subtree tag; "
-                        f"move a tag on the cloned layer "
-                        f"{layer_name_map[target_name]!r} and recreate the "
-                        "edge instead"
+                        "repoint it to a pin in the source scope first, so "
+                        f"the clone can pin {layer_name_map[target_name]!r}"
                     )
                 # The clone's v1 does not exist yet; resolved in-transaction.
                 edge_plans.append(

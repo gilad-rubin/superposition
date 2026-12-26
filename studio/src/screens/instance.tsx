@@ -1066,7 +1066,7 @@ export function InstanceCasesPane() {
     <div className="screen flex flex-col gap-4 pb-(--screen-pad-bottom)">
       <PaneHeader
         title="Cases"
-        hint="The curated cases admitted to this dataset — each enters only through a decision by the required expert."
+        hint="The curated cases of this dataset — each arrives in a published version; an agent proposes one and a person decides."
       />
       <TestSetCases kind={kind} name={name} size="L" />
     </div>

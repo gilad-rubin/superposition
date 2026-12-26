@@ -77,11 +77,9 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
     ActionSpec("scopes.retire"),
     ActionSpec("scopes.template"),
     ActionSpec("scopes.instantiate"),
-    ActionSpec("tags.move"),
     ActionSpec("layers.create"),
     ActionSpec("layers.set"),
     ActionSpec("layers.seed"),
-    ActionSpec("layers.promote"),
     ActionSpec("edges.create"),
     ActionSpec("edges.repoint"),
     ActionSpec("edges.upgrade"),
@@ -97,10 +95,6 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
     ActionSpec("instances.revise", expert="perform"),
     ActionSpec("instances.upload", expert="perform"),
     ActionSpec("instances.add-index"),
-    ActionSpec("verdicts.file", expert="perform"),
-    ActionSpec(
-        "test-sets.admit-golden", expert="perform", agent="propose"
-    ),
     ActionSpec("test-sets.retire-golden", expert="perform"),
     ActionSpec("decisions.resolve"),
     ActionSpec("releases.seal", human_hand=True),
@@ -117,8 +111,10 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
 
 
 ACTS = tuple(spec.name for spec in ACTION_SPECS)
+#: Acts sp once performed. An older gate still holds their decisions and grants, so their names stay sp's.
+RETIRED_ACTS = ("layers.promote", "tags.move", "test-sets.admit-golden", "verdicts.file")
 #: The families of sp's own acts (`actors`, `instances`, …): a host's act is never under one of them.
-NATIVE_FAMILIES = frozenset(act.split(".", 1)[0] for act in ACTS)
+NATIVE_FAMILIES = frozenset(act.split(".", 1)[0] for act in (*ACTS, *RETIRED_ACTS))
 ROLE_BUNDLES: dict[RoleName, tuple[tuple[str, GrantEffect], ...]] = {
     role: tuple(
         (spec.name, effect)
@@ -654,14 +650,6 @@ class _Actors:
                 )
             current = self._actor(connection, row)
             first = False
-
-    def actor_id_for_alias(self, *, system: str, alias: str) -> str | None:
-        with self.borrow() as connection:
-            row = connection.execute(
-                "SELECT actor_id FROM actor_aliases WHERE system = ? AND alias = ?",
-                (system, alias),
-            ).fetchone()
-        return str(row["actor_id"]) if row is not None else None
 
     def register_actor(
         self, acting: Actor, *, name: str, kind: ActorKind, role: str, reason: str

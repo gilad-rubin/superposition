@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from projects.handbook_demo import demo_qa_space
+from projects.handbook_demo import content_with_case, demo_qa_space
 import sp
 from scripts.handbook_demo_loop import add_index, upload as run_upload
 from sp import (
@@ -24,14 +24,14 @@ from sp import (
     UploadProposal,
     init_gate,
 )
-from sp.records import Grant
+from sp.records import AnswerTrace, Grant, Json
 from sp.local import (
     InProcessGate,
     InProcessGateServer,
-    raw_api_key,
     session_credential,
 )
 
+from tests.historical import record_tag_move
 from tests.test_slice4 import (
     World,
     memory_golden_handbook_world,
@@ -272,26 +272,35 @@ def test_v2_query_refuses_an_unregistered_scope(
         scoped_world.maya.query(RecordFilter(scope="sp://scope/does-not-exist"))
 
 
+def _content_with_staged_case(maya: sp.Session, test_set: sp.InstanceHandle) -> Json:
+    return content_with_case(
+        test_set.content(),
+        AnswerTrace(
+            trace_id="staged-trace",
+            question="what is the price?",
+            answer="the observed answer",
+            resolution="sp://manifest/staged-resolution",
+            content=[],
+        ),
+        expected_answer="Service credit 5 USD/seat by end of day",
+        proposing_actor=maya.me.actor.id,
+    )
+
+
 def test_v2_instance_bound_decisions_live_at_the_instances_scope(
     scoped_world: ScopedWorld,
 ) -> None:
-    """Golden admission and retirement decisions live at their test-set's
+    """Publication and case-retirement decisions live at their test-set's
     scope: the decision row carries the scope, a grant AT that scope
     applies, and neither a sibling-workspace grant nor a workspace grant
-    against a root instance leaks in. (The proposal is staged through the
-    store seam — the public propose path reads its source trace from a
-    real Phoenix, which is tier 1.)
+    against a root instance leaks in.
     """
-    from sp.records import AnswerTrace
-    from sp.store import GateStore
-
     maya = scoped_world.maya
     beacon = maya.scopes.create(
         parent=ROOT, path="beacon", reason="onboard Beacon"
     )
     atlas = maya.scopes.create(parent=ROOT, path="atlas", reason="onboard Atlas")
     maya.runnables.register("demo-qa", space=demo_qa_space, scope=sp.ROOT)
-    resolution = maya.runnable("demo-qa", space=demo_qa_space).configure().resolution
     for name, scope in (("beacon-goldens", beacon.id), ("root-goldens", ROOT)):
         created = maya.instances.create(
             kind="test-set",
@@ -302,22 +311,10 @@ def test_v2_instance_bound_decisions_live_at_the_instances_scope(
         )
         assert isinstance(created, Manifest)
 
-    store = GateStore(scoped_world.data_dir)
-    operator = store.actor_for_token(raw_api_key(maya))
-    assert operator is not None
-
     def stage_proposal(instance: str) -> str:
-        return store.propose_golden(
-            operator,
-            instance=instance,
-            answer=AnswerTrace(
-                trace_id="staged-trace",
-                question="what is the price?",
-                answer="the observed answer",
-                resolution=resolution.id,
-                content=[],
-            ),
-            expected_answer="Service credit 5 USD/seat by end of day",
+        test_set = maya.instances.select(f"test-set/{instance}")
+        return test_set.propose(
+            content=_content_with_staged_case(maya, test_set),
             reason="stage one regression case",
         ).id
 
@@ -326,11 +323,7 @@ def test_v2_instance_bound_decisions_live_at_the_instances_scope(
         name="dan",
         kind="human",
         grants=[
-            Grant(
-                act="test-sets.admit-golden",
-                scope_id=beacon.id,
-                effect="perform",
-            ),
+            Grant(act="instances.publish", scope_id=beacon.id, effect="perform"),
             Grant(
                 act="test-sets.retire-golden",
                 scope_id=beacon.id,
@@ -342,9 +335,7 @@ def test_v2_instance_bound_decisions_live_at_the_instances_scope(
         reason="test: delegated grants",
         name="rivka",
         kind="human",
-        grants=[
-            Grant(act="test-sets.admit-golden", scope_id=atlas.id, effect="perform")
-        ],
+        grants=[Grant(act="instances.publish", scope_id=atlas.id, effect="perform")],
     )
     dan_gate = scoped_world.sp_world.login(dan.credential)
     rivka_gate = scoped_world.sp_world.login(rivka.credential)
@@ -354,30 +345,30 @@ def test_v2_instance_bound_decisions_live_at_the_instances_scope(
     assert maya.decision(first).scope_id == beacon.id
 
     # A sibling-workspace grant does not leak in.
-    with pytest.raises(AuthorizationRefused, match="test-sets.admit-golden"):
+    with pytest.raises(AuthorizationRefused, match="instances.publish"):
         rivka_gate.instances.select("test-set/beacon-goldens").decide(
-            first, option="approve", reason="rivka may not admit at Beacon"
+            first, option="publish", reason="rivka may not publish at Beacon"
         )
 
-    # The expert granted AT the workspace scope admits there.
-    admitted = dan_gate.instances.select("test-set/beacon-goldens").decide(
-        first, option="approve", reason="dan admits at his workspace"
+    # The expert granted AT the workspace scope publishes there.
+    published = dan_gate.instances.select("test-set/beacon-goldens").decide(
+        first, option="publish", reason="dan publishes at his workspace"
     )
-    assert isinstance(admitted, Manifest)
-    assert admitted.scope_id == beacon.id
+    assert isinstance(published, Manifest)
+    assert published.scope_id == beacon.id
 
     # His workspace grant does not cover the root test-set.
     root_proposal = stage_proposal("root-goldens")
     assert maya.decision(root_proposal).scope_id == ROOT
-    with pytest.raises(AuthorizationRefused, match="test-sets.admit-golden"):
+    with pytest.raises(AuthorizationRefused, match="instances.publish"):
         dan_gate.instances.select("test-set/root-goldens").decide(
             root_proposal,
-            option="approve",
+            option="publish",
             reason="a workspace grant must not cover root",
         )
 
     # Retirement rides the same scope.
-    golden_id = maya.test_set(admitted.id).goldens[0].id
+    golden_id = maya.test_set(published.id).goldens[0].id
     retired = dan_gate.instances.select("test-set/beacon-goldens").retire_case(
         golden_id, reason="retire the staged case"
     )
@@ -622,56 +613,35 @@ def test_v2_index_and_seal_authorize_at_the_instances_scope(
     assert "profile instance is not registered" in str(sealed.value)
 
 
-def test_v2_edited_and_retired_candidates_carry_their_gating_receipt(
+def test_v2_retired_candidates_carry_their_gating_receipt(
     scoped_world: ScopedWorld,
 ) -> None:
-    """The manifest an edited admission (and a retirement) produces
-    carries the receipt of the authorization that actually gated it —
-    evaluated at the test-set's scope for the applying actor: never the
-    proposer's receipt, never None."""
-    from sp.records import AnswerTrace
-    from sp.store import GateStore
-
+    """The manifest a case retirement produces carries the receipt of the
+    authorization that gated it — evaluated at the test-set's scope for the
+    retiring actor, never the publisher's receipt, never None."""
     maya = scoped_world.maya
     beacon = maya.scopes.create(
         parent=ROOT, path="beacon", reason="onboard Beacon"
     )
-    maya.runnables.register("demo-qa", space=demo_qa_space, scope=sp.ROOT)
-    resolution = maya.runnable("demo-qa", space=demo_qa_space).configure().resolution
-    created = maya.instances.create(
+    maya.instances.create(
         kind="test-set",
         name="beacon-goldens",
-        using="demo-qa",
+        content={"items": []},
         reason="birth a regression set",
         scope=beacon.id,
     )
-    assert isinstance(created, Manifest)
-    store = GateStore(scoped_world.data_dir)
-    operator = store.actor_for_token(raw_api_key(maya))
-    assert operator is not None
-    proposal = store.propose_golden(
-        operator,
-        instance="beacon-goldens",
-        answer=AnswerTrace(
-            trace_id="staged-trace",
-            question="what is the price?",
-            answer="the observed answer",
-            resolution=resolution.id,
-            content=[],
-        ),
-        expected_answer="Service credit 5 USD/seat by end of day",
-        reason="stage one regression case",
+    test_set = maya.instances.select("test-set/beacon-goldens")
+    published = test_set.publish(
+        content=_content_with_staged_case(maya, test_set),
+        reason="publish one regression case",
     )
+    assert published.scope_id == beacon.id
+    assert (published.state["cases"], published.state["status"]) == (1, "ready")
     dan = maya.actors.add(
         reason="test: delegated grants",
         name="dan",
         kind="human",
         grants=[
-            Grant(
-                act="test-sets.admit-golden",
-                scope_id=beacon.id,
-                effect="perform",
-            ),
             Grant(
                 act="test-sets.retire-golden",
                 scope_id=beacon.id,
@@ -681,34 +651,13 @@ def test_v2_edited_and_retired_candidates_carry_their_gating_receipt(
     )
     dan_gate = scoped_world.sp_world.login(dan.credential)
 
-    # An EDITED apply mints a fresh candidate: it must carry the receipt
-    # of dan's apply authorization, not the proposer's receipt.
-    admitted = dan_gate.instances.select("test-set/beacon-goldens").decide(
-        proposal.id,
-        option="approve",
-        reason="admit with a sharpened answer",
-        edits={"expected_answer": "Service credit 5 USD/seat by end of day (standard)"},
-    )
-    assert isinstance(admitted, Manifest)
-    assert admitted.scope_id == beacon.id
-    resolved_decision = maya.decision(proposal.id)
-    assert admitted.authorization_decision is not None
-    assert (
-        admitted.authorization_decision
-        == resolved_decision.resolution_authorization_decision
-    )
-    assert (
-        admitted.authorization_decision
-        != resolved_decision.proposal_authorization_decision
-    )
-
-    # A retirement's candidate carries the receipt of the authorization
-    # that gated the retire act, evaluated at the same scope.
-    golden_id = maya.test_set(admitted.id).goldens[0].id
+    golden_id = maya.test_set(published.id).goldens[0].id
     retired = dan_gate.instances.select("test-set/beacon-goldens").retire_case(
         golden_id, reason="retire the staged case"
     )
     assert isinstance(retired, Manifest)
+    assert (retired.state["cases"], retired.state["status"]) == (0, "curating")
+    assert maya.test_set(retired.id).goldens == []
     retire_decision = next(
         item for item in maya.decisions.list() if item.act == "test-sets.retire-golden"
     )
@@ -717,75 +666,36 @@ def test_v2_edited_and_retired_candidates_carry_their_gating_receipt(
         retired.authorization_decision
         == retire_decision.proposal_authorization_decision
     )
+    assert retired.authorization_decision != published.authorization_decision
 
 
-def test_v3_named_tags_move_never_copy(memory_world: World) -> None:
+def test_v3_recorded_tag_moves_still_resolve(memory_world: World) -> None:
+    """No door moves a tag any more; the moves a gate already recorded still
+    say which version a tag names, now and at any earlier time."""
     operator = memory_world.operator
-    history = memory_world.expert.instances.select(
+    v1, v2 = memory_world.expert.instances.select(
         "knowledge-base/handbook-kb"
-    ).history()
-    assert len(history) >= 2
-    v1, v2 = history[0], history[1]
-
-    # A tag move is a decision with who/why; two moves preserve both records.
-    # The version RECORD is the ref (P9) — no address assembly at the call.
-    first = operator.tags.move(
-        v1,
-        "approved",
-        reason="first handbook approval",
-    )
-    assert first.status == "resolved"
-    assert first.resolved_by is not None
-    assert first.resolved_reason == "first handbook approval"
-    assert (first.from_manifest, first.to_manifest) == (None, v1.id)
-    # A str address in the one kind/name@selector grammar works the same.
-    second = operator.tags.move(
-        "knowledge-base/handbook-kb@v2",
-        "approved",
-        reason="second handbook approval",
-    )
-    assert (second.from_manifest, second.to_manifest) == (v1.id, v2.id)
-    moves = [item for item in operator.decisions.list() if item.act == "tags.move"]
-    assert [(item.from_manifest, item.to_manifest) for item in moves] == [
-        (None, v1.id),
-        (v1.id, v2.id),
-    ]
-
-    # kind/name@tag resolves through the tag record kind.
-    assert operator.instances.select("knowledge-base/handbook-kb@approved").pin == v2.id
-    # Resolving at each historical decision's time yields the version then
-    # current — the tag moved, nothing was copied or rewritten.
-    assert first.resolved_at is not None and second.resolved_at is not None
-    assert (
-        operator.instances.select(
-            "knowledge-base/handbook-kb@approved", at=first.resolved_at
-        ).pin
-        == v1.id
-    )
-    assert (
-        operator.instances.select(
-            "knowledge-base/handbook-kb@approved", at=second.resolved_at
-        ).pin
-        == v2.id
-    )
-
-    # Moving a tag to where it already stands refuses — tags move, never copy.
-    with pytest.raises(Conflict, match="already names"):
-        operator.tags.move(
-            "knowledge-base/handbook-kb@v2",
+    ).history()[:2]
+    for version in (1, 2):
+        record_tag_move(
+            memory_world.data_dir,
+            f"knowledge-base/handbook-kb@v{version}",
             "approved",
-            reason="a no-op move must refuse",
         )
-    # An unknown tag still refuses by name.
+
+    first, second = sorted(
+        operator.decisions.list(act="tags.move"), key=lambda item: item.created_at
+    )
+    assert (first.from_manifest, first.to_manifest) == (None, v1.id)
+    assert (second.from_manifest, second.to_manifest) == (v1.id, v2.id)
+
+    tag = "knowledge-base/handbook-kb@approved"
+    assert operator.instances.select(tag).pin == v2.id
+    assert first.resolved_at is not None and second.resolved_at is not None
+    assert operator.instances.select(tag, at=first.resolved_at).pin == v1.id
+    assert operator.instances.select(tag, at=second.resolved_at).pin == v2.id
     with pytest.raises(NotFound, match="tag is not registered"):
         operator.instances.select("knowledge-base/handbook-kb@nightly")
-    # A tag may not shadow the version selector grammar.
-    with pytest.raises(Conflict, match="shadow a version selector"):
-        operator.tags.move(
-            "knowledge-base/handbook-kb@v2",
-            "v7",
-            reason="tags may not look like versions",
-        )
 
 
 def test_v4_scope_retire_is_soft_recorded_and_never_reborn(

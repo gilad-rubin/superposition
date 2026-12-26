@@ -50,7 +50,6 @@ from sp.records import (
     ExploredParameter as ExploredParameter,
     Golden as Golden,
     Grant as Grant,
-    ImpactReport as ImpactReport,
     Instance as Instance,
     InstanceSelection as InstanceSelection,
     InstanceWritePin as InstanceWritePin,

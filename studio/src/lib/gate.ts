@@ -15,8 +15,6 @@ import type {
   ChatPosture,
   Check,
   DecisionRecord,
-  Evaluation,
-  EvaluationComparison,
   Exploration,
   Json,
   KindManifest,
@@ -192,14 +190,6 @@ export const gate = {
   /** U14: which runnables the gate can render as their graph's own
    * visualize() HTML (the iframe src is /gate/graphs/{name}). */
   graphs: () => request<string[]>("GET", "/graphs"),
-
-  /** U14: frozen evaluations off the gate's bridge + the ONE comparison
-   * implementation (sp.evaluation.compare_evaluations), gate-served. */
-  evaluations: () => request<Evaluation[]>("GET", "/evaluations"),
-  compareEvaluations: (baseline: string, candidate: string, metric: string) =>
-    request<EvaluationComparison>("GET", "/evaluations/compare", {
-      params: { baseline, candidate, metric },
-    }),
 
   /** U14: the case-set read (goldens of one version manifest). */
   testSet: (manifestId: string) =>

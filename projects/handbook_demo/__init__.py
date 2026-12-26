@@ -2,7 +2,11 @@
 
 from projects.handbook_demo.demo import demo_qa_space
 from projects.handbook_demo.client import HandbookSession, HandbookRunnable
-from projects.handbook_demo.evaluate import HandbookJudge, handbook_judge_space
+from projects.handbook_demo.evaluate import (
+    HandbookJudge,
+    content_with_case,
+    handbook_judge_space,
+)
 from projects.handbook_demo.ingest import (
     kb_retrieval_space,
     page_index_space,
@@ -23,6 +27,7 @@ __all__ = [
     "HandbookSession",
     "HandbookJudge",
     "HandbookRunnable",
+    "content_with_case",
     "handbook_agent_space",
     "handbook_judge_space",
     "demo_qa_space",

@@ -23,7 +23,6 @@ import {
 } from "react-router-dom";
 import {
   Activity,
-  Beaker,
   Box,
   ChevronDown,
   Hourglass,
@@ -248,8 +247,6 @@ function Sidebar({ session, onLogout }: { session: Session; onLogout: () => void
         <Verb>Playground</Verb>
         <NavRow to="/chat" label="Chat" icon={MessageSquare} />
         <NavRow to="/run" label="Run" icon={Play} />
-        <Verb>Evaluate</Verb>
-        <NavRow to="/experiments" label="Experiments" icon={Beaker} />
         <Verb>Ingest</Verb>
         <NavRow to="/intake" label="Intake" icon={Inbox} />
       </div>

@@ -34,6 +34,8 @@ from sp.identity import fingerprint_effective_configuration
 from sp.records import Actor, Grant, ProvenanceEdge, ResolutionDraft
 from sp.store import GateStore
 
+from tests.historical import record_tag_move
+
 ROOT = "sp://scope/root"
 
 
@@ -304,7 +306,7 @@ def test_gap_edge_repoint_sees_an_upgrade_parked_after_preflight(
     gate: tuple[GateStore, Actor, Path],
 ) -> None:
     """A suggestion committed after cheap authorization still blocks repoint."""
-    store, operator, _data_dir = gate
+    store, operator, data_dir = gate
     store.register_runnable(
         operator,
         name="demo-qa",
@@ -321,12 +323,7 @@ def test_gap_edge_repoint_sees_an_upgrade_parked_after_preflight(
         overrides={"k": 1},
         reason="setup",
     )
-    store.move_tag(
-        operator,
-        address="layer/north-config@v1",
-        tag="prod",
-        reason="setup",
-    )
+    record_tag_move(data_dir, "layer/north-config@v1", "prod")
     edge = store.create_edge(
         operator,
         scope=ROOT,
@@ -439,12 +436,12 @@ def test_gap_park_shape_propose(gate: tuple[GateStore, Actor, Path]) -> None:
         authorization_decision=None,
         policy_version=None,
     )
-    hook = _GapHook(store, data_dir, operator, "test-sets.admit-golden")
+    hook = _GapHook(store, data_dir, operator, "test-sets.retire-golden")
     hook.install()
-    with pytest.raises(GateRefusal, match="test-sets.admit-golden"):
+    with pytest.raises(GateRefusal, match="test-sets.retire-golden"):
         store.propose_transition(
             operator,
-            act="test-sets.admit-golden",
+            act="test-sets.retire-golden",
             subject="subject",
             proposal={},
             from_manifest=start.id,
@@ -520,7 +517,7 @@ def test_gap_decision_apply_warm_answer(gate: tuple[GateStore, Actor, Path]) -> 
     )
     decision = store.propose_transition(
         operator,
-        act="test-sets.admit-golden",
+        act="test-sets.retire-golden",
         subject="subject",
         proposal={},
         from_manifest=start.id,
@@ -529,15 +526,15 @@ def test_gap_decision_apply_warm_answer(gate: tuple[GateStore, Actor, Path]) -> 
     )
     # The proposal already got its allow; now the grant vanishes from the
     # database — the store's rows are the only truth the commit may read.
-    _delete_act_grants(data_dir, operator.id, "test-sets.admit-golden")
+    _delete_act_grants(data_dir, operator.id, "test-sets.retire-golden")
     before = _row_counts(data_dir)
     from sp.records import InstanceWritePin
 
-    with pytest.raises(GateRefusal, match="test-sets.admit-golden"):
+    with pytest.raises(GateRefusal, match="test-sets.retire-golden"):
         store.apply_decision(
             operator,
             decision_id=decision.id,
-            option="approve",
+            option="retire",
             selection=InstanceWritePin(
                 kind="test-set", name="subject", version=start.id
             ),

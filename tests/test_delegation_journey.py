@@ -76,11 +76,11 @@ def test_w17_delegation_journey(
             "resolutions.mint",
         }
         # avery cannot pass on what they never held.
-        with pytest.raises(AuthorizationRefused, match="excess.*verdicts.file"):
+        with pytest.raises(AuthorizationRefused, match="excess.*manifests.recall"):
             avery.actors.add(reason="delegation journey",
                 name="over-wide",
                 kind="agent",
-                grants=[Grant(act="verdicts.file", scope_id=ROOT, effect="perform")],
+                grants=[Grant(act="manifests.recall", scope_id=ROOT, effect="perform")],
             )
 
         # Beat 2 — fable performs an act dan cannot, stamping its lineage.

@@ -1,4 +1,4 @@
-"""Run the keyless deterministic Slice 4 verdict-to-evaluation walkthrough."""
+"""Run the keyless deterministic Slice 4 answer-to-evaluation walkthrough."""
 
 from __future__ import annotations
 
@@ -8,14 +8,13 @@ import socket
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
-from phoenix.client import Client
 
 from projects.handbook_demo import (
     HandbookSession as Gate,
+    content_with_case,
     handbook_agent_space,
     handbook_judge_space,
     load_serving_profile,
@@ -27,7 +26,7 @@ from projects.handbook_demo import (
 from scripts.handbook_demo_model import BoundaryModelProvider
 from scripts.handbook_demo_loop import add_index, upload as run_upload
 import sp
-from sp import ApprovalRequired, ComparisonRefusal, Manifest, PhoenixBridge, init_gate
+from sp import Manifest, PhoenixBridge, init_gate
 
 
 QUESTION = "What service credit does the SLA runbook specify?"
@@ -60,15 +59,10 @@ def _wait_for_http(
     raise RuntimeError(f"process did not become ready: {url}")
 
 
-@dataclass(frozen=True)
-class PhoenixIdentity:
-    user_id: str
-    api_key: str
-
-
 def _create_phoenix_user(
     url: str, *, username: str, email: str, password: str
-) -> PhoenixIdentity:
+) -> str:
+    """Create one member and return its API key."""
     response = httpx.post(
         f"{url}/v1/users",
         headers={"Authorization": f"Bearer {PHOENIX_ADMIN_SECRET}"},
@@ -112,7 +106,7 @@ def _create_phoenix_user(
     principal.raise_for_status()
     if principal.json()["data"]["id"] != user_id:
         raise RuntimeError("Phoenix API key resolved to a different user")
-    return PhoenixIdentity(user_id=user_id, api_key=api_key)
+    return api_key
 
 
 def _start_phoenix(data_dir: Path, port: int, log_path: Path) -> subprocess.Popen[str]:
@@ -209,17 +203,11 @@ def main() -> None:
             phoenix_dir, phoenix_port, phoenix_dir / "server.log"
         )
         phoenix_url = f"http://127.0.0.1:{phoenix_port}"
-        dan_identity = _create_phoenix_user(
+        phoenix_api_key = _create_phoenix_user(
             phoenix_url,
             username="dan",
             email="dan@example.com",
             password="Dan-pass-1234!",
-        )
-        machine_identity = _create_phoenix_user(
-            phoenix_url,
-            username="unmapped-machine",
-            email="machine@example.com",
-            password="Machine-pass-1234!",
         )
         bootstrap = init_gate(gate_dir, operator="maya")
         gate_process = _start_gate(
@@ -227,7 +215,7 @@ def main() -> None:
             gate_port,
             root / "gate.log",
             phoenix_url=phoenix_url,
-            phoenix_key=dan_identity.api_key,
+            phoenix_key=phoenix_api_key,
         )
         gate_url = f"http://127.0.0.1:{gate_port}"
         world = sp.connect(gate_url)
@@ -238,18 +226,12 @@ def main() -> None:
         noam_actor = operator.actors.add(
             name="noam", kind="agent", role="agent", reason="slice4 demo cast"
         )
-        operator.set_actor_alias(
-            dan_actor.actor.id,
-            system="phoenix",
-            alias=dan_identity.user_id,
-            reason="bind dan to his Phoenix identity",
-        )
         expert = Gate(world, dan_actor.credential)
         agent = Gate(world, noam_actor.credential)
         bridge = PhoenixBridge(
             phoenix_url,
             project_name="superposition-slice4-demo",
-            api_key=dan_identity.api_key,
+            api_key=phoenix_api_key,
         )
         for name, space in (
             ("runbook-ingest", runbook_ingest_space),
@@ -307,42 +289,7 @@ def main() -> None:
         )
         print(f"   bad answer: {bad_answer.answer}")
 
-        print(
-            "3. Dan files a mapped verdict; an unmapped Phoenix user reads as machine."
-        )
-        expert.file_verdict(
-            trace_id=bad_answer.trace_id,
-            correct=False,
-            unsafe_omission=True,
-            note="The answer omitted the runbook's explicit credit amount.",
-        )
-        root_span = next(
-            span
-            for span in bridge.trace(bad_answer.trace_id).spans
-            if not span.parent_id
-        )
-        Client(
-            base_url=phoenix_url, api_key=machine_identity.api_key
-        ).spans.add_span_annotation(
-            span_id=root_span.id,
-            annotation_name="expert-verdict",
-            annotator_kind="HUMAN",
-            label="incorrect",
-            score=0.0,
-            explanation="Unmapped external reviewer.",
-            metadata={"unsafe_omission": False},
-            identifier="unmapped-external-reviewer",
-            sync=True,
-        )
-        mapped_readback = expert.verdicts(bad_answer.trace_id)
-        print(
-            "   read-back: "
-            + ", ".join(
-                f"source={item.source} actor={item.actor}" for item in mapped_readback
-            )
-        )
-
-        print("4. Noam parks one golden; Dan admits the exact frozen proposal.")
+        print("3. Noam proposes one golden; Dan publishes the exact frozen proposal.")
         empty_version = expert.instances.create(
             scope=sp.ROOT,
             kind="test-set",
@@ -354,34 +301,33 @@ def main() -> None:
         )
         if not isinstance(empty_version, Manifest):
             raise RuntimeError("human test-set creation did not produce a version")
-        try:
-            agent.propose_golden(
-                instance="handbook-goldens",
-                source_trace_id=bad_answer.trace_id,
+        test_set = agent.instances.select("test-set/handbook-goldens")
+        proposal = test_set.propose(
+            content=content_with_case(
+                test_set.content(),
+                bridge.answer_trace(bad_answer.trace_id),
                 expected_answer=EXPECTED_ANSWER,
-                reason="retain the unsafe omission as a regression case",
-            )
-        except ApprovalRequired as parked:
-            proposal = operator.decision(parked.decision.id)
-        else:
-            raise RuntimeError("Golden proposal did not return an AARP park envelope")
+                proposing_actor=noam_actor.actor.id,
+            ),
+            reason="retain the unsafe omission as a regression case",
+        )
         print(
             f"   pending: {proposal.id}; v{empty_version.version} has "
             f"{len(expert.test_set(empty_version.id).goldens)} goldens"
         )
-        admitted_version = expert.instances.select("test-set/handbook-goldens").decide(
+        published_version = expert.instances.select("test-set/handbook-goldens").decide(
             proposal.id,
-            option="approve",
-            reason="admit the deterministic regression case",
+            option="publish",
+            reason="publish the deterministic regression case",
         )
-        if not isinstance(admitted_version, Manifest):
-            raise RuntimeError("golden admission did not produce an instance version")
+        if not isinstance(published_version, Manifest):
+            raise RuntimeError("publishing the case did not produce an instance version")
         print(
-            f"   admitted: v{admitted_version.version} has "
-            f"{len(expert.test_set(admitted_version.id).goldens)} golden"
+            f"   published: v{published_version.version} has "
+            f"{len(expert.test_set(published_version.id).goldens)} golden"
         )
 
-        print("5. Prepare a second index without re-uploading the SLA runbook.")
+        print("4. Prepare a second index without re-uploading the SLA runbook.")
         run_upload(
             expert.instances.select("knowledge-base/handbook-kb"),
             using="runbook-ingest",
@@ -407,9 +353,9 @@ def main() -> None:
             "handbook-judge", space=handbook_judge_space, scope=sp.ROOT
         )
 
-        print("6. Compare default against alternate with only index changed.")
+        print("5. Evaluate the default index and the alternate one on the same cases.")
         common = {
-            "test_set_version": admitted_version.id,
+            "test_set_version": published_version.id,
             "judge": judge,
             "judge_values": None,
             "profile": "demo-workspace",
@@ -433,33 +379,10 @@ def main() -> None:
             model_provider=BoundaryModelProvider(None),
             **common,
         )
-        comparison = operator.compare_evaluations(baseline, candidate)
         print(
             f"   pass rate: {baseline.aggregates[0].pass_rate:.1f} -> "
             f"{candidate.aggregates[0].pass_rate:.1f}"
         )
-        print(f"   changed leaf: {comparison.changed_parameter.model_dump()}")
-        print(f"   case movement: {comparison.cases[0].movement}")
-
-        print("7. A two-leaf comparison refuses and names the full semantic diff.")
-        confounded = serving.evaluate(
-            target_values={
-                "index": "alternate",
-                "use_citations": True,
-                "retrieval_limit": 1,
-            },
-            model_provider=BoundaryModelProvider(None),
-            **common,
-        )
-        try:
-            operator.compare_evaluations(baseline, confounded)
-        except ComparisonRefusal as refusal:
-            print(
-                "   refused changes: "
-                f"{[change.model_dump() for change in refusal.changes]}"
-            )
-        else:
-            raise RuntimeError("confounded comparison was not refused")
     finally:
         if gate_process is not None and gate_process.poll() is None:
             gate_process.terminate()

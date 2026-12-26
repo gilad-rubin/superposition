@@ -36,16 +36,11 @@
     "K10": {"file": "tests/test_slice3.py", "test": "test_k10_demo_runs_without_openai_key"}
   },
   "0005": {
-    "K1": {"file": "tests/test_slice4.py", "test": "test_k1_k2_k3_verdict_authorship", "cheap": "tests/test_recorded_traces.py::test_slice4_in_memory_verdict_preserves_actor_and_trace_subject"},
-    "K2": {"file": "tests/test_slice4.py", "test": "test_k1_k2_k3_verdict_authorship", "cheap": "tests/test_recorded_traces.py::test_slice4_in_memory_verdict_preserves_actor_and_trace_subject"},
-    "K3": {"file": "tests/test_slice4.py", "test": "test_k3_rejects_other_project_rootless", "cheap": "tests/test_recorded_traces.py::test_slice4_in_memory_verdict_preserves_actor_and_trace_subject"},
-    "K4": {"file": "tests/test_slice4.py", "test": "test_k4_k5_agent_proposes_and_restarted_expert_admits_exact_golden"},
-    "K5": {"file": "tests/test_slice4.py", "test": "test_k4_k5_agent_proposes_and_restarted_expert_admits_exact_golden"},
-    "K6": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_k9_k10_frozen_evaluation_and_confounded_refusal", "cheap": "tests/test_slice4.py::test_k6_memory_changed_judge_default_changes_the_used_resolution"},
-    "K7": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_k9_k10_frozen_evaluation_and_confounded_refusal"},
-    "K8": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_k9_k10_frozen_evaluation_and_confounded_refusal", "cheap": "tests/test_recorded_traces.py::test_slice4_recorded_evaluation_fold_refuses_inconsistent_pins"},
-    "K9": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_k9_k10_frozen_evaluation_and_confounded_refusal", "cheap": "tests/test_recorded_traces.py::test_slice4_public_comparison_uses_recorded_evaluation_dependencies"},
-    "K10": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_k9_k10_frozen_evaluation_and_confounded_refusal", "cheap": "tests/test_recorded_traces.py::test_slice4_public_comparison_uses_recorded_evaluation_dependencies"}
+    "K4": {"file": "tests/test_slice4.py", "test": "test_k4_k5_agent_proposes_and_restarted_expert_publishes_exact_case"},
+    "K5": {"file": "tests/test_slice4.py", "test": "test_k4_k5_agent_proposes_and_restarted_expert_publishes_exact_case"},
+    "K6": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_evaluation_stays_frozen", "cheap": "tests/test_slice4.py::test_k6_memory_changed_judge_default_changes_the_used_resolution"},
+    "K7": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_evaluation_stays_frozen"},
+    "K8": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_evaluation_stays_frozen", "cheap": "tests/test_recorded_traces.py::test_slice4_recorded_evaluation_fold_refuses_inconsistent_pins"}
   },
   "0006": {
     "K1": {"file": "tests/test_slice5.py", "test": "test_k1_human_seals_configured_runnable"},
@@ -76,11 +71,9 @@
     "K2": {"file": "tests/test_exact_identity.py", "test": "test_exact_code_material_and_effective_groups_diverge"},
     "K3": {"file": "tests/test_exact_identity.py", "test": "test_schema_decoration_shares_a_group"},
     "K4": {"file": "tests/test_exact_identity.py", "test": "test_opaque_bound_state_refuses"},
-    "K5": {"file": "tests/test_exact_identity.py", "test": "test_comparison_reports_full_ids"},
     "K6": {"file": "tests/test_exact_identity.py", "test": "test_historical_resolution_without_code_identity_refuses_grouping"},
     "K7": {"file": "tests/test_exact_identity.py", "test": "test_effective_fingerprint_is_independent"},
     "K8": {"file": "tests/test_exact_identity.py", "test": "test_nested_graph_bound_state_changes"},
-    "K9": {"file": "tests/test_slice1.py", "test": "test_c4_explore_and_optuna_observe_branch_conditional_top_k_bounds"},
-    "K10": {"file": "tests/test_exact_identity.py", "test": "test_comparison_reports_full_ids_from_the_one_effective_key"}
+    "K9": {"file": "tests/test_slice1.py", "test": "test_c4_explore_and_optuna_observe_branch_conditional_top_k_bounds"}
   }
 }

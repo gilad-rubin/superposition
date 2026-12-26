@@ -7,6 +7,7 @@ import pytest
 from projects.handbook_demo import demo_qa_space
 from sp import Conflict, Manifest, RecordFilter
 
+from tests.historical import record_tag_move
 from tests.test_scopes_and_tags import ROOT, ScopedWorld, scoped_world
 
 __all__ = ["scoped_world"]
@@ -86,9 +87,7 @@ def test_v10_refused_instantiation_leaves_no_partial_variant(
         overrides={"top_k": 3},
         reason="workspace instruction",
     )
-    maya.tags.move(
-        "layer/beacon-config@v1", "stable", reason="bless it"
-    )
+    record_tag_move(scoped_world.data_dir, "layer/beacon-config@v1", "stable")
     maya.edges.track(
         scope=ops.id,
         target="layer/beacon-config@stable",
@@ -129,7 +128,7 @@ def test_v10_template_captures_structure_edges_and_seeds_never_content(
         overrides={"top_k": 3},
         reason="the shared base",
     )
-    maya.tags.move("layer/base-config@v1", "prod", reason="bless it")
+    record_tag_move(scoped_world.data_dir, "layer/base-config@v1", "prod")
     beacon = maya.scopes.create(
         parent=ROOT, path="beacon", reason="onboard Beacon"
     )

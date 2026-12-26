@@ -5,10 +5,37 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Literal
+from uuid import uuid4
 
 from hypster import HP
 
-from sp.records import JudgeVerdict
+from sp.address import format_address
+from sp.records import AnswerTrace, Golden, GoldenOrigin, Json, JudgeVerdict
+
+
+def content_with_case(
+    content: Json,
+    answer: AnswerTrace,
+    *,
+    expected_answer: str,
+    proposing_actor: str,
+) -> Json:
+    """Test-set content plus one case: a recorded answer beside the answer expected of it."""
+    case = Golden(
+        id=format_address("golden", uuid4().hex),
+        source_trace_id=answer.trace_id,
+        question=answer.question,
+        observed_answer=answer.answer,
+        expected_answer=expected_answer,
+        answer_resolution=answer.resolution,
+        answer_content=answer.content,
+        proposing_actor=proposing_actor,
+        origin=GoldenOrigin(kind="run", run=answer.trace_id),
+    )
+    return {
+        **content,
+        "items": [*content.get("items", []), case.model_dump(mode="json")],
+    }
 
 
 def _normalize_deadline_aliases(answer: str) -> str:

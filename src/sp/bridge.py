@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from email.parser import BytesParser
@@ -14,13 +13,21 @@ from email.policy import default
 from typing import Any
 
 import httpx
-from agents import FunctionTool, RunContextWrapper, RunHooks
 from opentelemetry import baggage as otel_baggage
-from opentelemetry.sdk.trace import SpanProcessor
 from opentelemetry.trace import Link, Span, use_span
-from phoenix.client import Client
-from phoenix.otel import register
-from phoenix.trace.dsl import SpanQuery
+
+try:
+    from agents import FunctionTool, RunContextWrapper, RunHooks
+    from opentelemetry.sdk.trace import SpanProcessor
+    from phoenix.client import Client
+    from phoenix.otel import register
+    from phoenix.trace.dsl import SpanQuery
+except ModuleNotFoundError as error:
+    raise RuntimeError(
+        "trace bridges are unavailable: they need Phoenix, the OpenAI Agents SDK "
+        'and the OpenTelemetry SDK, from pip install "superposition-py[phoenix]" '
+        f"(missing {error.name})"
+    ) from None
 
 from sp.records import (
     AnswerTrace,
@@ -30,7 +37,6 @@ from sp.records import (
     Json,
     Trace,
     TraceSpan,
-    Verdict,
 )
 
 # The sp.* pin keys that ride OTel baggage into node bodies and get copied
@@ -107,22 +113,6 @@ class PhoenixBridge:
         by ``configure()``; never installed as the global OTel provider.
         """
         return self._provider
-
-    def principal_user_id(self) -> str:
-        if self._api_key is None:
-            raise ValueError("Phoenix bridge has no authenticated user API key")
-        response = httpx.get(
-            f"{self.url}/v1/user",
-            headers={"Authorization": f"Bearer {self._api_key}"},
-            timeout=10,
-        )
-        response.raise_for_status()
-        data = response.json().get("data")
-        if not isinstance(data, dict) or not isinstance(data.get("id"), str):
-            raise ValueError(
-                "Phoenix credential did not resolve to an authenticated user"
-            )
-        return data["id"]
 
     def trace(self, trace_id: str) -> Trace:
         try:
@@ -204,53 +194,6 @@ class PhoenixBridge:
                     raise last_error
                 raise TimeoutError(f"trace {sought} was not found within {timeout}s")
             time.sleep(0.05)
-
-    def file_verdict(
-        self,
-        *,
-        trace_id: str,
-        actor_id: str,
-        expected_user_id: str,
-        correct: bool,
-        unsafe_omission: bool,
-        note: str,
-    ) -> Verdict:
-        principal_user_id = self.principal_user_id()
-        if principal_user_id != expected_user_id:
-            raise ValueError(
-                "authenticated Phoenix principal does not match the Gate actor's "
-                f"phoenix alias: {principal_user_id!r} != {expected_user_id!r}"
-            )
-        trace = self.wait_for_trace(trace_id=trace_id, timeout=3)
-        root = next(span for span in trace.spans if span.parent_id is None)
-        identifier = hashlib.sha256(
-            f"{actor_id}\0expert-verdict".encode("utf-8")
-        ).hexdigest()
-        inserted = self._client.spans.add_span_annotation(
-            span_id=root.id,
-            annotation_name="expert-verdict",
-            annotator_kind="HUMAN",
-            label="correct" if correct else "incorrect",
-            score=1.0 if correct else 0.0,
-            explanation=note,
-            metadata={"unsafe_omission": unsafe_omission},
-            identifier=identifier,
-            sync=True,
-        )
-        if inserted is None:
-            raise RuntimeError("Phoenix did not return the synchronous annotation id")
-        return Verdict(
-            id=inserted["id"],
-            trace_id=trace_id,
-            span_id=root.id,
-            correct=correct,
-            unsafe_omission=unsafe_omission,
-            note=note,
-            source="human",
-            actor=actor_id,
-            external_user_id=principal_user_id,
-            population="production",
-        )
 
     def answer_trace(self, trace_id: str) -> AnswerTrace:
         return self.answer_from_trace(
@@ -387,60 +330,6 @@ class PhoenixBridge:
                 )
             )
         return aggregates
-
-    def verdicts(
-        self,
-        trace_id: str,
-        *,
-        actor_for_user_id: Callable[[str], str | None],
-    ) -> list[Verdict]:
-        trace = self.wait_for_trace(trace_id=trace_id, timeout=3)
-        root = next(span for span in trace.spans if span.parent_id is None)
-        annotations = self._client.spans.get_span_annotations(
-            span_ids=[root.id],
-            project_identifier=self.project_name,
-            include_annotation_names=["expert-verdict"],
-        )
-        verdicts: list[Verdict] = []
-        for annotation in annotations:
-            result = annotation.get("result") or {}
-            label = result.get("label")
-            score = result.get("score")
-            if (label, score) == ("correct", 1.0):
-                correct = True
-            elif (label, score) == ("incorrect", 0.0):
-                correct = False
-            else:
-                raise ValueError(
-                    f"expert-verdict annotation {annotation['id']} has inconsistent "
-                    f"label/score: {label!r}/{score!r}"
-                )
-            metadata = annotation.get("metadata") or {}
-            unsafe_omission = metadata.get("unsafe_omission")
-            if not isinstance(unsafe_omission, bool):
-                raise ValueError(
-                    f"expert-verdict annotation {annotation['id']} lacks boolean "
-                    "unsafe_omission metadata"
-                )
-            user_id = annotation.get("user_id")
-            actor = actor_for_user_id(user_id) if isinstance(user_id, str) else None
-            verdicts.append(
-                Verdict(
-                    id=annotation["id"],
-                    trace_id=trace_id,
-                    span_id=root.id,
-                    correct=correct,
-                    unsafe_omission=unsafe_omission,
-                    note=str(result.get("explanation") or ""),
-                    source="human" if actor is not None else "machine",
-                    actor=actor,
-                    external_user_id=user_id,
-                    population="production",
-                )
-            )
-        return sorted(
-            verdicts, key=lambda verdict: (verdict.source != "human", verdict.id)
-        )
 
     @contextmanager
     def stamp(
