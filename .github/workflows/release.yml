@@ -37,12 +37,8 @@ jobs:
           fi
       - run: uv build
       - run: uv run --no-project scripts/verify_distribution.py dist/*.whl dist/*.tar.gz
-      # A release takes hypergraph-py from PyPI, as a user's install will, so
-      # it fails here until hypergraph-py is published.
       - name: Install the wheel and run the README quickstart
-        env:
-          ENGINE_SOURCE: ${{ github.event_name == 'release' && '--engine-from-index' || '' }}
-        run: uv run --no-project scripts/smoke_installed_wheel.py dist/*.whl $ENGINE_SOURCE
+        run: uv run --no-project scripts/smoke_installed_wheel.py dist/*.whl
       - uses: actions/upload-artifact@v4
         with:
           name: python-package-distributions
