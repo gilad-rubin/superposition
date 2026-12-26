@@ -123,3 +123,14 @@ def test_sandbox_is_a_world_speaking_the_same_gate() -> None:
         )
         dan = world.login(created.credential)
         assert dan.me.name == "dan"
+
+
+def test_a_sandbox_that_cannot_open_leaves_no_folder(temp: Path) -> None:
+    def broken(_where: object) -> object:
+        raise RuntimeError("the composition's own bug")
+
+    with pytest.raises(ValueError, match="actor name"):
+        sp.local.sandbox(operator="maya; drop")
+    with pytest.raises(RuntimeError, match="own bug"):
+        sp.local.sandbox(operator="maya", app_factory=broken)
+    assert list(temp.iterdir()) == []

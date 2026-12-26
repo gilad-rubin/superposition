@@ -588,8 +588,10 @@ class _Actors:
         """Name the actor a raw credential belongs to, or ``None``.
 
         Read from the actors table on every call — a credential revoked by
-        another store is refused here on its very next use.
+        another store is refused here on its very next use; one revoked by
+        another server on S3 records, within their ``max_staleness``.
         """
+        self.follow()
         with self.borrow() as connection:
             row = connection.execute(
                 "SELECT actors.* FROM actor_keys JOIN actors "
@@ -604,6 +606,7 @@ class _Actors:
 
     def actor_for_id(self, actor_id: str) -> Actor | None:
         """Return an active actor named by an already-verified credential."""
+        self.follow()
         with self.borrow() as connection:
             row = connection.execute(
                 "SELECT * FROM actors WHERE id=?", (actor_id,)

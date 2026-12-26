@@ -6,9 +6,10 @@ import re
 import sqlite3
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, closing, contextmanager
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from sp.address import format_address
@@ -48,7 +49,7 @@ from sp.store._base import (
     AlreadyInitializedError,
 )
 from sp.store._connections import ConnectionPool
-from sp.store._s3 import S3Records, ShippingConnection, local_dir, records_for
+from sp.store._s3 import S3Records, ShippingConnection, records_for
 
 
 def initialize(
@@ -68,11 +69,11 @@ def initialize(
             raise AlreadyInitializedError(
                 f"gate records are already initialized: {records.url}"
             )
-        root = Path(tempfile.mkdtemp(prefix="sp-s3-"))
-        issued = initialize(
-            root, operator=operator, operator_credential=operator_credential
-        )
-        records.create(root / "gate.db")
+        with tempfile.TemporaryDirectory(prefix="sp-s3-") as folder:
+            issued = initialize(
+                folder, operator=operator, operator_credential=operator_credential
+            )
+            records.create(Path(folder) / "gate.db")
         return issued
     token = _mint_api_key() if operator_credential is None else operator_credential
     _require_api_key_shape(token)
@@ -164,10 +165,16 @@ class GateStore(
         *,
         pdp: PolicyDecisionPoint | None = None,
     ) -> None:
-        # On S3 records the folder is their local index (`sp.store._s3`): each
-        # commit ships to S3 first, through the connections `connect` opens.
+        # On S3 records the folder is their local index (`sp.store._s3`), held
+        # until this store closes: each commit ships to S3 first, through the
+        # connections `connect` opens.
         self.records = records_for(data_dir)
-        self.data_dir = local_dir(data_dir)
+        self._let_go: Callable[[], Any] | None = None
+        if self.records is None:
+            self.data_dir = Path(data_dir)
+        else:
+            self._let_go = self.records.hold(self)
+            self.data_dir = self.records.materialize()
         self.database = self.data_dir / "gate.db"
         if not self.database.is_file():
             raise RuntimeError(
@@ -177,10 +184,14 @@ class GateStore(
         # it on the instance (the race tests install a trace callback that
         # way) would otherwise watch the pool open connections it cannot see.
         self._connections = ConnectionPool(self.database, lambda: self.connect())
-        self._evolve_schema()
-        self._require_current_schema()
-        self._ensure_wal()
-        self._reconcile_projections()
+        try:
+            self._evolve_schema()
+            self._require_current_schema()
+            self._ensure_wal()
+            self._reconcile_projections()
+        except BaseException:
+            self.close()
+            raise
         self._local_pdp = (
             LocalPolicyDecisionPoint(self.borrow) if pdp is None else None
         )
@@ -198,7 +209,7 @@ class GateStore(
             connection = sqlite3.connect(
                 self.database, timeout=30.0, factory=ShippingConnection
             )
-            connection.records = self.records
+            connection.records, connection.root = self.records, self.data_dir
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("PRAGMA busy_timeout=30000")
@@ -228,9 +239,17 @@ class GateStore(
         reached. A folder's store reads its database itself, always current: it has no log position (None)."""
         return None if self.records is None else self.records.refresh()
 
+    def follow(self) -> None:
+        """Bring S3 records within their ``max_staleness`` (`S3Records.follow`); a folder's are always current."""
+        if self.records is not None:
+            self.records.follow()
+
     def close(self) -> None:
-        """Release every connection this store pooled. Idempotent."""
+        """Release every connection this store pooled, and its hold on S3
+        records' local index. Idempotent; a folder's store opens again on use."""
         self._connections.close()
+        if self._let_go is not None:
+            self._let_go()
 
     def __enter__(self) -> GateStore:
         return self

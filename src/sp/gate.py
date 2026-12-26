@@ -9,8 +9,8 @@ import json
 import os
 import secrets
 import time
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -77,7 +77,7 @@ from sp.records import (
     Verdict,
 )
 from sp.store import GateRefusal, GateStore, IssuedActor, initialize
-from sp.store._s3 import S3Records, StoreMoved
+from sp.store._s3 import S3Records, StoreMoved, records_for
 
 if TYPE_CHECKING:
     from sp.bridge import PhoenixBridge
@@ -478,30 +478,30 @@ def _session_key(data_dir: Path) -> OctKey:
     return OctKey.import_key(path.read_text(encoding="utf-8").strip())
 
 
-def mint_login_link(data_dir: str | Path, *, actor_id: str) -> str:
+def mint_login_link(data_dir: str | Path | S3Records, *, actor_id: str) -> str:
     """Mint a one-time login nonce; the pending-link file IS the one-time store.
 
     Consuming the link deletes the file, so a nonce works exactly once even
-    across gate restarts — no table, no second identity store.
+    across gate restarts — no table, no second identity store. On S3 records
+    the link is an object there, so any of their servers can redeem it, once.
     """
+    nonce = secrets.token_urlsafe(32)
+    link = json.dumps(
+        {"actor_id": actor_id, "expires_at": time.time() + LOGIN_LINK_TTL_SECONDS}
+    ).encode("utf-8")
+    records = records_for(data_dir)
+    if records is not None:
+        records.put_login_link(nonce, link)
+        return nonce
     links = Path(data_dir) / "login_links"
     links.mkdir(parents=True, exist_ok=True)
-    nonce = secrets.token_urlsafe(32)
     path = links / nonce
-    path.write_text(
-        json.dumps(
-            {"actor_id": actor_id, "expires_at": time.time() + LOGIN_LINK_TTL_SECONDS}
-        ),
-        encoding="utf-8",
-    )
+    path.write_bytes(link)
     path.chmod(0o600)
     return nonce
 
 
-def _consume_login_link(data_dir: Path, nonce: str) -> str:
-    """Atomically claim a nonce, then refuse reuse and expiry."""
-    if not nonce or "/" in nonce or nonce in {".", ".."}:
-        raise GateRefusal("login link is invalid or already used")
+def _take_login_file(data_dir: Path, nonce: str) -> bytes | None:
     path = data_dir / "login_links" / nonce
     claimed = path.with_name(f".{path.name}.{secrets.token_urlsafe(8)}.consumed")
     try:
@@ -509,15 +509,31 @@ def _consume_login_link(data_dir: Path, nonce: str) -> str:
         # move this path. Reading before deletion lets two requests both win.
         path.rename(claimed)
     except FileNotFoundError:
-        raise GateRefusal("login link is invalid or already used") from None
+        return None
     try:
-        payload = json.loads(claimed.read_text(encoding="utf-8"))
-        actor_id = str(payload["actor_id"])
-        expires_at = float(payload["expires_at"])
-    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
-        raise GateRefusal("login link is invalid or already used") from None
+        return claimed.read_bytes()
     finally:
         claimed.unlink(missing_ok=True)
+
+
+def _consume_login_link(data_dir: Path | S3Records, nonce: str) -> str:
+    """Atomically claim a nonce, then refuse reuse and expiry."""
+    if not nonce or "/" in nonce or nonce in {".", ".."}:
+        raise GateRefusal("login link is invalid or already used")
+    records = records_for(data_dir)
+    link = (
+        _take_login_file(data_dir, nonce)
+        if records is None
+        else records.take_login_link(nonce)
+    )
+    if link is None:
+        raise GateRefusal("login link is invalid or already used")
+    try:
+        payload = json.loads(link)
+        actor_id = str(payload["actor_id"])
+        expires_at = float(payload["expires_at"])
+    except (KeyError, TypeError, ValueError):
+        raise GateRefusal("login link is invalid or already used") from None
     if time.time() > expires_at:
         raise GateRefusal("login link has expired; mint a new one with `gate login`")
     return actor_id
@@ -684,7 +700,7 @@ class _IdempotencyTransport:
             await self.app(scope, receive, send)
             return
         request = FastAPIRequest(scope)
-        actor = self._actor_resolver(request)
+        actor = await to_thread.run_sync(self._actor_resolver, request)
         if actor is None:
             # No resolvable actor: the route's own credential handling
             # produces today's exact 401/403 — authentication refuses first.
@@ -911,6 +927,21 @@ class TraceBridge(Protocol):
     def traces(self, resolution: str) -> list[Trace]: ...
 
 
+def _closing(store: GateStore, serving: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """An app's lifespan ``serving``, and after it ``store`` closed: a server stopped by a signal runs its app's
+    shutdown and no exit hook."""
+
+    @asynccontextmanager
+    async def lifespan(app: Any) -> AsyncIterator[Any]:
+        try:
+            async with serving(app) as state:
+                yield state
+        finally:
+            store.close()
+
+    return lifespan
+
+
 def create_app(
     data_dir: str | Path | S3Records,
     *,
@@ -924,7 +955,6 @@ def create_app(
 ) -> FastAPI:
     if gate_store is not None and pdp is not None:
         raise ValueError("gate_store and pdp are mutually exclusive")
-    store = gate_store or GateStore(data_dir, pdp=pdp)
     phoenix_url = os.environ.get("SP_PHOENIX_URL")
     phoenix: PhoenixBridge | None = None
     if phoenix_url:
@@ -938,7 +968,9 @@ def create_app(
             project_name=os.environ.get("SP_PHOENIX_PROJECT", "superposition"),
             api_key=os.environ.get("SP_PHOENIX_API_KEY"),
         )
+    store = gate_store or GateStore(data_dir, pdp=pdp)
     app = FastAPI(title="Superposition Gate")
+    app.router.lifespan_context = _closing(store, app.router.lifespan_context)
     # U10/U11 providers ride app.state so a host composition built through a
     # narrower factory (the handbook create_app takes only data_dir) can
     # attach them after construction; the routes read the same attributes.
@@ -961,12 +993,16 @@ def create_app(
         setattr(request.state, _STORE_MOVED, True)
         return _moved(error)
 
-    session_dir = store.data_dir
-    session_key = (
-        _session_key(session_dir)
-        if store.records is None
-        else OctKey.import_key(store.records.session_secret())
-    )
+    login_links = store.data_dir if store.records is None else store.records
+    try:
+        session_key = (
+            _session_key(store.data_dir)
+            if store.records is None
+            else OctKey.import_key(store.records.session_secret())
+        )
+    except BaseException:
+        store.close()
+        raise
 
     def _actor_by_id(actor_id: str) -> Actor | None:
         return store.actor_for_id(actor_id)
@@ -1099,7 +1135,7 @@ def create_app(
 
     @app.get("/session/login")
     def session_login(token: str, next: str = "/") -> RedirectResponse:
-        actor_id = _consume_login_link(session_dir, token)
+        actor_id = _consume_login_link(login_links, token)
         actor = _actor_by_id(actor_id)
         if actor is None or actor.revoked_at is not None:
             raise GateRefusal("login link names an unknown or revoked actor")
@@ -2043,29 +2079,29 @@ def create_app(
 
 
 def login_url(
-    data_dir: str | Path,
+    data_dir: str | Path | S3Records,
     *,
     actor: str,
     base_url: str = "http://127.0.0.1:8787",
     next_path: str = "/",
 ) -> str:
     """Mint a one-time login link for an existing actor (name or id)."""
-    store = GateStore(data_dir)
-    matched = next(
-        (
-            candidate
-            for candidate in store.list_actors()
-            if actor in (candidate.name, candidate.id)
-        ),
-        None,
-    )
-    if matched is None:
-        raise ValueError(f"actor not found: {actor!r}")
-    try:
-        store.actor_for_id(matched.id)
-    except GateRefusal as error:
-        raise ValueError(str(error)) from error
-    nonce = mint_login_link(store.data_dir, actor_id=matched.id)
+    with GateStore(data_dir) as store:
+        matched = next(
+            (
+                candidate
+                for candidate in store.list_actors()
+                if actor in (candidate.name, candidate.id)
+            ),
+            None,
+        )
+        if matched is None:
+            raise ValueError(f"actor not found: {actor!r}")
+        try:
+            store.actor_for_id(matched.id)
+        except GateRefusal as error:
+            raise ValueError(str(error)) from error
+    nonce = mint_login_link(data_dir, actor_id=matched.id)
     query = urlencode({"token": nonce, "next": next_path})
     return f"{base_url.rstrip('/')}/session/login?{query}"
 
@@ -2074,20 +2110,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m sp.gate")
     subcommands = parser.add_subparsers(dest="command", required=True)
     init_parser = subcommands.add_parser("init")
-    init_parser.add_argument("--data-dir", type=Path, required=True)
+    where = "a folder, or records in S3 as s3://bucket/prefix"
+    init_parser.add_argument("--data-dir", required=True, help=where)
     init_parser.add_argument("--operator", required=True)
     init_parser.add_argument(
         "--credential-env",
         help="read a pre-provisioned operator credential from this environment variable",
     )
     serve_parser = subcommands.add_parser("serve")
-    serve_parser.add_argument("--data-dir", type=Path, required=True)
+    serve_parser.add_argument("--data-dir", required=True, help=where)
     serve_parser.add_argument("--host", default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8787)
     login_parser = subcommands.add_parser(
         "login", help="mint a one-time browser login link for an existing actor"
     )
-    login_parser.add_argument("--data-dir", type=Path, required=True)
+    login_parser.add_argument("--data-dir", required=True, help=where)
     login_parser.add_argument("--actor", required=True, help="actor name or id")
     login_parser.add_argument("--base-url", default="http://127.0.0.1:8787")
     login_parser.add_argument("--next", dest="next_path", default="/")

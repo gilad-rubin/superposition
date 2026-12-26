@@ -3,8 +3,11 @@ writes nothing there. A production host moves only to the release its pre-prod's
 
 from __future__ import annotations
 
+import gc
 import hashlib
-from collections.abc import Iterator
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import closing
 from pathlib import Path
 
 import boto3
@@ -182,3 +185,53 @@ def test_a_reading_opens_a_runnable_by_its_logical_name_or_an_earlier_address(tm
             reading.runnable("by-address", space=moved, ref="by-address")
         with pytest.raises(sp.Conflict, match="different space"):
             reading.runnable("by-name", space=moved, aliases=(recorded,))
+
+
+def _newer_schema(folder: Path) -> None:
+    with closing(sqlite3.connect(folder / "gate.db")) as connection:
+        connection.execute("UPDATE meta SET value='999' WHERE key='schema_version'")
+        connection.commit()
+
+
+def _no_database(folder: Path) -> None:
+    for beside in ("gate.db-wal", "gate.db-shm"):
+        (folder / beside).unlink(missing_ok=True)
+    (folder / "gate.db").write_bytes(b"not a database" * 400)
+
+
+@pytest.mark.parametrize("kept_in", ["folder", "bucket"])
+def test_a_reading_closed_or_dropped_leaves_no_folder(client: object, tmp_path: Path, temp: Path, kept_in: str) -> None:
+    """Class: a reading's own copy outlives it whenever ``close()`` is never reached: dropped, or failed on opening."""
+    where = tmp_path / "gate" if kept_in == "folder" else sp.S3Records(bucket=BUCKET, prefix=PREFIX, client=client)
+    sp.init_gate(where, operator="avery")
+    before = set(temp.iterdir())
+    with sp.read(where) as closed:
+        closed.refresh()
+        assert len(set(temp.iterdir()) - before) == 1
+    assert set(temp.iterdir()) == before
+
+    dropped = sp.read(where)
+    assert [actor.name for actor in dropped.list_actors()] == ["avery"]
+    assert len(set(temp.iterdir()) - before) == 1
+    del dropped
+    gc.collect()
+    assert set(temp.iterdir()) == before
+
+
+@pytest.mark.parametrize("breaks", [_newer_schema, _no_database])
+def test_a_reading_that_cannot_open_leaves_no_folder(
+    tmp_path: Path, temp: Path, breaks: Callable[[Path], None]
+) -> None:
+    """A reading already open keeps answering as it last stood when its refresh cannot open the new copy."""
+    folder = tmp_path / "gate"
+    sp.init_gate(folder, operator="avery")
+    reading = sp.read(folder)
+    breaks(folder)
+    with pytest.raises((RuntimeError, sqlite3.DatabaseError)):
+        sp.read(folder)
+    with pytest.raises((RuntimeError, sqlite3.DatabaseError)):
+        reading.refresh()
+    assert [actor.name for actor in reading.list_actors()] == ["avery"]
+    assert len(list(temp.iterdir())) == 1
+    reading.close()
+    assert list(temp.iterdir()) == []

@@ -8,19 +8,23 @@ then, put-if-absent on the next number as the one referee between writers), over
     <prefix>/snapshot/<seq>.db     the whole database as of <seq>, where an open starts reading
     <prefix>/blobs/<digest>.json   instance content, by its digest
     <prefix>/session_secret        the gate's cookie-signing secret
+    <prefix>/login_links/<nonce>   a one-time login link, and beside it ``<nonce>.taken`` once someone used it
 
 A write transaction ships its statements as ``log/<seq + 1>`` (``If-None-Match: *``) before SQLite commits it, so the
 call returns only once S3 holds it. A process that wrote that number first makes this put fail: the transaction rolls
 back and the call raises ``StoreMoved``, so a second writer can lose nothing. A put whose answer was lost is read back:
 the bytes it sent are there, so it landed and is never written again. An open reads the newest snapshot and replays the
 log after it into a local file. That file is only the index the store queries; nothing is ever copied to S3 from it,
-except a snapshot, which is the log folded.
+except a snapshot, which is the log folded. The index lasts as long as a store is open on it (`S3Records.hold`): the
+last one to close removes its folder, and the next open reads S3 again.
 
 Servers sharing the records follow each other's writes (`S3Records.refresh`): each reads the entries after its
 position, one GET each and one for the number not yet written, and applies them to its index as one SQLite
 transaction, so a reader sees the position before the batch or after it, never part of it. Each store verb answers
 from one position, a writing server's as a reading's (`S3Records.one_position`): a refresh takes its batch in only
-between verbs, so a query's count and its rows, and the scopes it reads to check them, are read at one position.
+between verbs, so a query's count and its rows, and the scopes it reads to check them, are read at one position. A
+gate follows by itself: looking up who is calling refreshes an index older than ``max_staleness`` (`S3Records.follow`),
+so a key or a right another server took back is refused within that bound.
 
 Statements are replayed, not row images (rqlite's unit): the store writes only through ``execute``/``executemany`` on
 its own connections, computes every clock and id in Python, and calls no non-deterministic SQL function, so the same
@@ -32,19 +36,25 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import math
 import re
 import secrets
+import shutil
 import sqlite3
 import tempfile
 import threading
-from collections.abc import Iterable, Sequence
+import time
+import weakref
+from collections.abc import Callable, Iterable, Sequence
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, closing, contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from sp.errors import StoreMoved
+from sp.store._base import AlreadyInitializedError, temporary_folder
 
 logger = logging.getLogger("sp.store.s3")
 
@@ -58,7 +68,8 @@ _DDL = re.compile(r"^\s*(CREATE|DROP|ALTER)\b", re.IGNORECASE)
 CHECKPOINT_EVERY = 200
 #: How many log objects an open reads at once.
 READS_AT_ONCE = 16
-#: How long a refresh waits for a local write in flight to finish with the index (SQLite's busy timeout).
+MAX_STALENESS_SECONDS = 1.0
+#: How long a refresh waits for the local verbs and writes in flight to finish with the index (SQLite's busy timeout).
 _LOCAL_WAIT_SECONDS = 30.0
 _SEQ_DIGITS = 12
 _PRECONDITION = {"PreconditionFailed", "412", "ConditionalRequestConflict"}
@@ -106,7 +117,8 @@ class S3Records:
     Pass it wherever a data directory goes (``sp.init_gate``, ``sp.open``, ``create_app``), or an ``s3://bucket/prefix``
     URL, which builds one with boto3's default client. ``client`` is any boto3 S3 client, for an endpoint or keys of the
     host's own. One instance is one open world in this process: the stores built on it share its local index and its
-    place in the log.
+    place in the log. ``max_staleness`` bounds, in seconds, how long a key or a right that another server took back
+    still works here (`follow`); 0 reads the log before every request.
 
     ``writes=False`` is a reading's (`sp.read`): its local index takes the log as it stands and the store's own upkeep
     on open, and nothing of it ever reaches the bucket. Its one S3 write would be a put, and every put is refused.
@@ -120,6 +132,7 @@ class S3Records:
         prefix: str = "",
         client: Any = None,
         writes: bool = True,
+        max_staleness: float = MAX_STALENESS_SECONDS,
     ) -> None:
         if url is not None:
             if not url.startswith("s3://"):
@@ -136,7 +149,12 @@ class S3Records:
             client = boto3.client("s3")
         self.client = client
         self.writes = writes
+        self.max_staleness = max_staleness
         self._lock = threading.RLock()
+        self._following = threading.Lock()
+        self._read_at = -math.inf
+        self._stores = 0
+        self._remove: Callable[[], Any] | None = None
         self._root: Path | None = None
         self._seq = 0
         self._checkpointed = 0
@@ -207,10 +225,8 @@ class S3Records:
         return bool(self._keys("snapshot"))
 
     def create(self, database: Path) -> None:
-        """Make ``database`` (a freshly initialized gate.db) the world's first snapshot, and adopt it as this process's
-        index. A world that exists already refuses."""
-        from sp.store._base import AlreadyInitializedError
-
+        """Make ``database`` (a freshly initialized gate.db) the world's first snapshot. A world that exists already
+        refuses."""
         with closing(sqlite3.connect(database)) as connection:
             connection.execute(*_stamp_statement(0))
             connection.commit()
@@ -218,15 +234,39 @@ class S3Records:
             _seq_key(self.prefix, "snapshot", 0, ".db"), _image(database)[0], create=True
         ):
             raise AlreadyInitializedError(f"gate records are already initialized: {self.url}")
+
+    def hold(self, store: object) -> Callable[[], Any]:
+        """Open the index for ``store`` at the log's newest entry, and keep it until the call this returns, the
+        collection of ``store`` or exit, whichever is first. The last to let go removes the folder."""
         with self._lock:
-            self._root, self._seq, self._checkpointed = database.parent, 0, 0
+            self._stores += 1
+        let_go = weakref.finalize(store, self._let_go)
+        try:
+            with self._lock:
+                joins = self._root is not None
+                if not joins:
+                    self.materialize()
+            if joins:
+                self.refresh()
+        except BaseException:
+            let_go()
+            raise
+        return let_go
+
+    def _let_go(self) -> None:
+        with self._lock:
+            self._stores -= 1
+            if self._stores == 0 and self._remove is not None:
+                self._remove()
+                self._root, self._remove = None, None
 
     def materialize(self) -> Path:
-        """The local folder this world's store reads, built once per process: the newest snapshot, then every
+        """The local folder this world's store reads, built once while it is open: the newest snapshot, then every
         transaction logged after it, replayed in order."""
         with self._lock:
             if self._root is not None:
                 return self._root
+            asked = time.monotonic()
             snapshots = self._keys("snapshot")
             if not snapshots:
                 raise RuntimeError(f"gate is not initialized: {self.url}; run gate init first")
@@ -234,30 +274,33 @@ class S3Records:
             image = self._get(snapshots[-1])
             if image is None:
                 raise RuntimeError(f"gate snapshot vanished while opening: {snapshots[-1]}")
-            root = Path(tempfile.mkdtemp(prefix="sp-s3-"))
-            (root / "blobs").mkdir()
-            database = root / "gate.db"
-            database.write_bytes(image)
-            logs = self._keys("log", after=_seq_key(self.prefix, "log", base, ".json"))
-            with ThreadPoolExecutor(max_workers=READS_AT_ONCE) as pool:
-                bodies = list(pool.map(self._get, logs))
-            seq = base
-            with closing(sqlite3.connect(database)) as connection:
-                for key, body in zip(logs, bodies):
-                    if body is None or _seq_of(key) != seq + 1:
-                        raise RuntimeError(f"gate log has a gap after {seq}: {key}")
-                    connection.execute("BEGIN")
-                    _apply(connection, json.loads(body)["statements"])
-                    connection.commit()
-                    seq += 1
+            with temporary_folder("sp-s3-") as root:
+                (root / "blobs").mkdir()
+                database = root / "gate.db"
+                database.write_bytes(image)
+                logs = self._keys("log", after=_seq_key(self.prefix, "log", base, ".json"))
+                with ThreadPoolExecutor(max_workers=READS_AT_ONCE) as pool:
+                    bodies = list(pool.map(self._get, logs))
+                seq = base
+                with closing(sqlite3.connect(database)) as connection:
+                    for key, body in zip(logs, bodies):
+                        if body is None or _seq_of(key) != seq + 1:
+                            raise RuntimeError(f"gate log has a gap after {seq}: {key}")
+                        connection.execute("BEGIN")
+                        _apply(connection, json.loads(body)["statements"])
+                        connection.commit()
+                        seq += 1
             self._root, self._seq, self._checkpointed = root, seq, base
+            self._broken, self._read_at = None, asked
+            self._remove = weakref.finalize(self, shutil.rmtree, root, ignore_errors=True)
         if seq - base >= CHECKPOINT_EVERY:
             self.checkpoint()
         return root
 
     @property
     def position(self) -> int:
-        """The newest log entry this process's index holds: 0 for a world just born, and before it opens."""
+        """The newest log entry this process's index holds, or held when it closed: 0 for a world just born, and before
+        it opens."""
         return self._seq
 
     def one_position(self) -> AbstractContextManager[None]:
@@ -273,15 +316,38 @@ class S3Records:
         the index before them or after them, never between, and only between store verbs (`one_position`), so no verb
         answers from two positions. A writer that met ``StoreMoved`` refreshes, then writes again; a write whose local
         commit failed after it landed in S3 comes back from the log here."""
+        if self._verbs.inside():
+            raise RuntimeError("a refresh inside a store verb would answer that verb from two positions")
         with self._lock:
             if self._root is None:
                 self.materialize()
                 return self._seq
-            root, start = self._root, self._seq
-        seq, fetched = start, []
+            root, start, held = self._root, self._seq, self._stores > 0
+            self._stores += held
+        try:
+            return self._take_in(root, start)
+        finally:
+            if held:
+                self._let_go()
+
+    def follow(self) -> None:
+        """Refresh when this index was last read from the log over ``max_staleness`` seconds before this call. Calls
+        that wait for one refresh share it; inside a store verb the position is that verb's, and stays."""
+        needed = time.monotonic() - self.max_staleness
+        if self._read_at >= needed or self._verbs.inside():
+            return
+        with self._following:
+            if self._read_at < needed:
+                self.refresh()
+
+    def _take_in(self, root: Path, seq: int) -> int:
+        asked, fetched = time.monotonic(), []
         while (body := self._get(_seq_key(self.prefix, "log", seq + 1, ".json"))) is not None:
             seq += 1
             fetched.append((seq, json.loads(body)["statements"]))
+        if not fetched and self._broken is None:
+            self._read_at = max(self._read_at, asked)
+            return self._seq
         with (
             self._verbs.between(),
             closing(sqlite3.connect(root / "gate.db", timeout=_LOCAL_WAIT_SECONDS)) as connection,
@@ -295,16 +361,20 @@ class S3Records:
                 connection.commit()
                 self._seq = max(self._seq, seq)
                 self._broken = None
+                self._read_at = max(self._read_at, asked)
                 return self._seq
 
-    def ship(self, connection: sqlite3.Connection, statements: list[Any], commit: Any) -> None:
+    def ship(self, connection: ShippingConnection, statements: list[Any], commit: Any) -> None:
         """Log one transaction as the next number, then commit it locally; both under this world's lock, so the log's
         order is the commit order. A refused put leaves the transaction open for the caller to roll back. A reading's
-        transaction is only the store's upkeep of its own index on open: committed there, never logged."""
+        transaction is only the store's upkeep of its own index on open: committed there, never logged. One begun on an
+        index closed since is refused: its entry would be missing from the index a later open built."""
         if not self.writes:
             commit()
             return
         with self._lock:
+            if connection.root != self._root:
+                raise RuntimeError(f"the gate records at {self.url} were closed before this write; open them again")
             if self._broken is not None:
                 raise StoreMoved(f"gate records stopped matching this process: {self._broken}; refresh")
             seq = self._seq + 1
@@ -357,19 +427,35 @@ class S3Records:
         assert held is not None
         return held.decode("utf-8").strip()
 
+    def put_login_link(self, nonce: str, link: bytes) -> None:
+        self._put(f"{self.prefix}login_links/{nonce}", link, create=True)
+
+    def take_login_link(self, nonce: str) -> bytes | None:
+        """A login link's content, for whoever takes it first on any server; None for a link used or never minted."""
+        key = f"{self.prefix}login_links/{nonce}"
+        link = self._get(key)
+        if link is None or not self._put(f"{key}.taken", secrets.token_bytes(16), create=True):
+            return None
+        return link
+
 
 class _Verbs:
     """The store verbs in flight on one process's index, and the refresh that waits for them.
 
     A shared hold: verbs run side by side, each thread's outermost borrow counted once, and a refresh takes the index
     alone. A verb may start while a refresh waits, so nothing a verb waits on (the in-process gate's own thread
-    answering it) can wait behind that refresh; a refresh waits at most for the verbs in flight, each milliseconds."""
+    answering it) can wait behind that refresh; a refresh waits at most for the verbs in flight, each milliseconds,
+    and gives up on one that outlasts ``_LOCAL_WAIT_SECONDS``: it may be waiting for an answer this refresh holds up."""
 
     def __init__(self) -> None:
         self._changed = threading.Condition()
         self._running = 0
         self._refreshing = False
         self._depth = threading.local()
+
+    def inside(self) -> bool:
+        """Whether this thread is in a verb now."""
+        return getattr(self._depth, "n", 0) > 0
 
     @contextmanager
     def verb(self) -> Iterator[None]:
@@ -390,10 +476,11 @@ class _Verbs:
 
     @contextmanager
     def between(self) -> Iterator[None]:
-        if getattr(self._depth, "n", 0):
-            raise RuntimeError("a refresh inside a store verb would answer that verb from two positions")
         with self._changed:
-            self._changed.wait_for(lambda: not self._refreshing and not self._running)
+            if not self._changed.wait_for(
+                lambda: not self._refreshing and not self._running, timeout=_LOCAL_WAIT_SECONDS
+            ):
+                raise TimeoutError(f"a store verb held the index over {_LOCAL_WAIT_SECONDS:.0f} seconds")
             self._refreshing = True
         try:
             yield
@@ -441,6 +528,7 @@ class ShippingConnection(sqlite3.Connection):
     """
 
     records: S3Records
+    root: Path
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -491,7 +579,8 @@ _OPENED_LOCK = threading.Lock()
 
 
 def records_for(data_dir: Any) -> S3Records | None:
-    """The S3 records a data directory names: itself, one ``s3://`` URL opened once per process, or None for a path."""
+    """The S3 records a data directory names: itself, the one ``S3Records`` this process keeps for an ``s3://`` URL,
+    or None for a folder. Any other URL is refused: read as a path it would name a new local folder."""
     if isinstance(data_dir, S3Records):
         return data_dir
     if isinstance(data_dir, str) and data_dir.startswith("s3://"):
@@ -500,10 +589,11 @@ def records_for(data_dir: Any) -> S3Records | None:
             if url not in _OPENED:
                 _OPENED[url] = S3Records(url)
             return _OPENED[url]
+    path = str(data_dir)
+    scheme = urlsplit(path).scheme
+    if len(scheme) > 1 and path[len(scheme) :].startswith(":/"):
+        raise ValueError(
+            f"{path!r} is a URL, not a folder: name records in S3 by the string 's3://bucket/prefix', "
+            "never a Path, or pass sp.S3Records"
+        )
     return None
-
-
-def local_dir(data_dir: Any) -> Path:
-    """The folder on this machine a store reads: the data directory itself, or the S3 records' local index."""
-    records = records_for(data_dir)
-    return records.materialize() if records is not None else Path(data_dir)
