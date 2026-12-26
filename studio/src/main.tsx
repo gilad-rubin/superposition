@@ -6,7 +6,6 @@ import "./index.css";
 import RootAuth, { WorkspaceShell } from "./App";
 import { watchSystemTheme } from "@/lib/theme";
 import { ChatScreen } from "@/screens/chat";
-import { CompareScreen, ExperimentsScreen } from "@/screens/experiments";
 import { CreateInstanceScreen } from "@/screens/create";
 import { HubScreen } from "@/screens/hub";
 import {
@@ -49,8 +48,6 @@ const router = createBrowserRouter([
           { path: "run/:a/:b", element: <RunSurfaceScreen /> },
           { path: "runs", element: <RunsScreen /> },
           { path: "runs/:id", element: <TraceScreen /> },
-          { path: "experiments", element: <ExperimentsScreen /> },
-          { path: "experiments/compare/:baseline/:candidate", element: <CompareScreen /> },
           { path: "pending", element: <PendingScreen /> },
         ],
       },

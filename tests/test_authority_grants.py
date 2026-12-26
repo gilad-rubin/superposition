@@ -231,11 +231,9 @@ def test_w11_permissions_match_seeded_maya_dan_noam(memory_world: World) -> None
         "scopes.retire",
         "scopes.template",
         "scopes.instantiate",
-        "tags.move",
         "layers.create",
         "layers.set",
         "layers.seed",
-        "layers.promote",
         "edges.create",
         "edges.repoint",
         "edges.upgrade",
@@ -252,8 +250,6 @@ def test_w11_permissions_match_seeded_maya_dan_noam(memory_world: World) -> None
         "instances.upload",
         "instances.add-index",
         "manifests.recall",
-        "verdicts.file",
-        "test-sets.admit-golden",
         "test-sets.retire-golden",
         "decisions.resolve",
         "releases.seal",
@@ -277,9 +273,7 @@ def test_w11_permissions_match_seeded_maya_dan_noam(memory_world: World) -> None
                 "instances.upload",
                 "resolutions.mint",
                 "runs.interrupt",
-                "test-sets.admit-golden",
                 "test-sets.retire-golden",
-                "verdicts.file",
             }
         )
     ]
@@ -289,7 +283,6 @@ def test_w11_permissions_match_seeded_maya_dan_noam(memory_world: World) -> None
         Grant(act="instances.publish", scope_id=ROOT, effect="propose"),
         Grant(act="resolutions.mint", scope_id=ROOT, effect="perform"),
         Grant(act="runs.interrupt", scope_id=ROOT, effect="propose"),
-        Grant(act="test-sets.admit-golden", scope_id=ROOT, effect="propose"),
     ]
 
     memory_world.operator.runnables.register(

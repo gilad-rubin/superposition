@@ -942,27 +942,6 @@ def test_opaque_bound_state_refuses_exact_identity(world: World) -> None:
         )
 
 
-def test_comparison_reports_full_ids_from_the_one_effective_key(world: World) -> None:
-    runnable = world.operator.runnables.register(
-        "identity-ascending", space=ascending_space, scope=sp.ROOT
-    )
-    before = runnable.configure(values={"top_k": 1}).resolution
-    after = runnable.configure(values={"top_k": 2}).resolution
-    comparison = world.operator.compare_evaluations(
-        _evaluation("trace-before", before), _evaluation("trace-after", after), metric="correctness"
-    )
-
-    assert comparison.changed_parameter.model_dump() == {
-        "path": "top_k",
-        "before": 1,
-        "after": 2,
-    }
-    assert [group.resolution_ids for group in comparison.configuration_groups] == [
-        [before.id],
-        [after.id],
-    ]
-
-
 def test_historical_resolution_without_code_identity_refuses_grouping() -> None:
     historical = Manifest(
         id="sp://manifest/" + "a" * 64,

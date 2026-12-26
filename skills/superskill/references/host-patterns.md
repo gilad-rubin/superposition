@@ -69,7 +69,7 @@ agent → user: "I can't change the shared prompt — that's the owner's call.
 Three moves in one refusal: self-explaining (the agent can relay it
 honestly), productive (the denied act parks as a pending decision instead
 of dying), and non-blocking (the actor's own layer is theirs to change now
-— `layers.set` at their scope; `promote` is the crossing that waits).
+— `layers.set` at their scope; the same act at the shared scope waits).
 Authority is felt as capabilities, never as queues.
 
 ## 4. Permissions-shaped agents

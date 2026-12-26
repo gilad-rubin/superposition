@@ -6,12 +6,15 @@ import re
 import sqlite3
 from contextlib import closing
 
+import httpx
 import pytest
 
 from projects.handbook_demo import demo_qa_space
 from sp import AuthorizationRefused, Conflict, UpgradeProposal
+from sp.local import mutating_headers
 from sp.records import Grant
 
+from tests.historical import record_tag_move, record_track_edge
 from tests.test_scopes_and_tags import ROOT, ScopedWorld, scoped_world
 
 __all__ = ["scoped_world"]
@@ -45,9 +48,7 @@ def test_v7_track_follows_the_tag_pin_parks_a_suggestion(
         overrides={"top_k": 3},
         reason="the shared base configuration",
     )
-    maya.tags.move(
-        "layer/base-config@v1", "prod", reason="bless the base"
-    )
+    record_tag_move(scoped_world.data_dir, "layer/base-config@v1", "prod")
     rivka = maya.actors.add(reason="test: delegated grants",
         name="rivka",
         kind="human",
@@ -58,10 +59,8 @@ def test_v7_track_follows_the_tag_pin_parks_a_suggestion(
     )
 
     # Beacon TRACKS the tag; Atlas PINS the exact version.
-    maya.edges.track(
-        scope=beacon.id,
-        target="layer/base-config@prod",
-        reason="shared config tracks the base",
+    record_track_edge(
+        scoped_world.data_dir, scope=beacon.id, address="layer/base-config@prod"
     )
     pin = maya.edges.pin(
         scope=atlas.id,
@@ -100,11 +99,9 @@ def test_v7_track_follows_the_tag_pin_parks_a_suggestion(
     assert suggestion.proposal.to_version == base_v2.id
     assert suggestion.proposal.diff == {"top_k": {"from": 3, "to": 2}}
 
-    # The tag moves — fed the layers.set RECEIPT directly (P9: the receipt
-    # names the minted version; nobody reassembles an address): the NEXT
-    # beacon mint folds the new version — and only the next mint; the
-    # earlier resolution is frozen.
-    maya.tags.move(base_v2, "prod", reason="promote the narrowing")
+    # The tag stands on v2: the NEXT beacon mint folds the new version — and
+    # only the next mint; the earlier resolution is frozen.
+    record_tag_move(scoped_world.data_dir, "layer/base-config@v2", "prod")
     tracked_after = runnable.configure(scope=beacon.id).resolution
     assert _folded_targets(tracked_after) == [base_v2.id]
     assert _selected(tracked_after, "top_k") == 2
@@ -172,9 +169,7 @@ def test_v7_track_pin_are_create_only_and_repoint_preserves_authorship(
         overrides={"top_k": 3},
         reason="the shared base configuration",
     )
-    maya.tags.move(
-        "layer/base-config@v1", "prod", reason="bless the base"
-    )
+    record_tag_move(scoped_world.data_dir, "layer/base-config@v1", "prod")
     rivka = maya.actors.add(
         reason="test: the repointing owner",
         name="rivka",
@@ -182,10 +177,8 @@ def test_v7_track_pin_are_create_only_and_repoint_preserves_authorship(
         grants=[Grant(act="edges.repoint", scope_id=atlas.id, effect="perform")],
     )
 
-    tracked = maya.edges.track(
-        scope=atlas.id,
-        target="layer/base-config@prod",
-        reason="Atlas starts by tracking the base",
+    tracked = record_track_edge(
+        scoped_world.data_dir, scope=atlas.id, address="layer/base-config@prod"
     )
 
     def raw_edge_row() -> sqlite3.Row:
@@ -200,18 +193,12 @@ def test_v7_track_pin_are_create_only_and_repoint_preserves_authorship(
     # CREATE-ONLY: a second edge to the same target refuses toward repoint —
     # whatever the mode. The refusal names the existing edge.
     with pytest.raises(Conflict, match="edges.repoint") as duplicate:
-        maya.edges.track(
-            scope=atlas.id,
-            target="layer/base-config@prod",
-            reason="a duplicate track edge must refuse",
-        )
-    assert tracked.id in str(duplicate.value)
-    with pytest.raises(Conflict, match="edges.repoint"):
         maya.edges.pin(
             scope=atlas.id,
             target="layer/base-config@v1",
             reason="a mode change may not ride the create verb",
         )
+    assert tracked in str(duplicate.value)
 
     before = raw_edge_row()
 
@@ -230,7 +217,7 @@ def test_v7_track_pin_are_create_only_and_repoint_preserves_authorship(
     assert transition.proposed_by == rivka.actor.id
     assert transition.resolved_by == rivka.actor.id
     assert transition.reason == "Atlas opts out of automatic movement"
-    assert transition.proposal["edge"] == tracked.id
+    assert transition.proposal["edge"] == tracked
     assert transition.proposal["from_mode"] == "track"
     assert transition.proposal["to_mode"] == "pin"
     assert transition.proposal["from_selector"] == "prod"
@@ -261,7 +248,7 @@ def test_v7_track_pin_are_create_only_and_repoint_preserves_authorship(
 
     # History shows both: one edge row (A's creation), one transition (B's).
     assert [(e.id, e.mode, e.selector) for e in maya.edges.list(atlas.id)] == [
-        (tracked.id, "pin", base_v1.id)
+        (tracked, "pin", base_v1.id)
     ]
     repoints = [
         item for item in maya.decisions.list() if item.act == "edges.repoint"
@@ -292,7 +279,7 @@ def test_v7_track_pin_are_create_only_and_repoint_preserves_authorship(
     )
 
     # Repointing where no edge exists refuses toward the create verbs.
-    with pytest.raises(Conflict, match="edges.track or edges.pin"):
+    with pytest.raises(Conflict, match="create one with edges.pin"):
         maya.edges.repoint(
             scope=ROOT,
             target="layer/base-config@prod",
@@ -304,8 +291,9 @@ def test_p9_layers_set_receipt_names_the_minted_version(
     scoped_world: ScopedWorld,
 ) -> None:
     """P9: the layers.set receipt NAMES what was born — kind, instance,
-    version — and feeds tags.move directly (no address reassembly)."""
+    version — and feeds edges.pin directly (no address reassembly)."""
     maya = scoped_world.maya
+    atlas = maya.scopes.create(parent=ROOT, path="atlas", reason="onboard Atlas")
     maya.runnables.register("demo-qa", space=demo_qa_space, scope=ROOT)
     maya.layers.create(
         name="base-config",
@@ -323,9 +311,9 @@ def test_p9_layers_set_receipt_names_the_minted_version(
     assert receipt.kind == "layer"
     assert receipt.instance == "base-config"
     assert receipt.version == 2
-    moved = maya.tags.move(receipt, "prod", reason="release v2")
-    assert moved.to_manifest == receipt.id
-    assert maya.instances.select("layer/base-config@prod").pin == receipt.id
+    pinned = maya.edges.pin(scope=atlas.id, target=receipt, reason="Atlas pins v2")
+    assert pinned.selector == receipt.id
+    assert maya.instances.select(receipt).pin == receipt.id
 
 
 def test_p9_repoint_waits_for_the_pending_upgrade_decision(
@@ -440,6 +428,46 @@ def test_v7_seed_creates_a_new_identity_with_no_edge(
     after = runnable.configure(scope=lab.id, values={"word_minimum_score": 0}).resolution
     assert _selected(after, "top_k") == 3
     assert seeded.id in _folded_targets(after)
+
+
+def test_a_new_track_edge_is_refused_and_a_pin_is_not(
+    scoped_world: ScopedWorld,
+) -> None:
+    maya = scoped_world.maya
+    atlas = maya.scopes.create(parent=ROOT, path="atlas", reason="onboard Atlas")
+    maya.runnables.register("demo-qa", space=demo_qa_space, scope=ROOT)
+    base = maya.layers.create(
+        name="base-config",
+        scope=ROOT,
+        space="demo-qa",
+        overrides={"top_k": 3},
+        reason="the shared base configuration",
+    )
+    record_tag_move(scoped_world.data_dir, "layer/base-config@v1", "prod")
+
+    for target in ("layer/base-config@prod", "layer/base-config@never-set"):
+        refused = httpx.post(
+            f"{scoped_world.process.url}/edges",
+            headers=mutating_headers(maya),
+            json={
+                "scope": atlas.id,
+                "target": target,
+                "mode": "track",
+                "reason": "follow a tag",
+            },
+        )
+        assert refused.status_code == 409, refused.text
+        assert "nothing moves a tag any more" in refused.text
+        assert "pin edge" in refused.text
+    assert maya.edges.list() == []
+
+    pin = maya.edges.pin(
+        scope=atlas.id, target="layer/base-config@v1", reason="pin instead"
+    )
+    assert [(edge.mode, edge.selector) for edge in maya.edges.list(atlas.id)] == [
+        ("pin", base.id)
+    ]
+    assert pin.id == maya.edges.list(atlas.id)[0].id
 
 
 def test_v8_no_name_no_edge(scoped_world: ScopedWorld) -> None:

@@ -1,4 +1,4 @@
-"""Frozen evaluation comparison over effective resolution parameters."""
+"""Effective resolution parameters, and frozen evaluations grouped by them."""
 
 from __future__ import annotations
 
@@ -11,35 +11,17 @@ from sp.identity import (
     fingerprint_effective_configuration,
 )
 from sp.records import (
-    CaseMovement,
     EffectiveConfigurationKey,
     Evaluation,
-    EvaluationComparison,
     EvaluationGroup,
     Manifest,
-    ParameterChange,
     ReachedParameter,
     ResolvedRecord,
 )
 
 
 class EvaluationDependencyError(RuntimeError):
-    """Two frozen evaluations do not share the dependencies needed to compare."""
-
-
-class ComparisonRefusal(RuntimeError):
-    """A target comparison changed other than exactly one semantic leaf."""
-
-    def __init__(self, changes: list[ParameterChange]) -> None:
-        self.changes = changes
-        rendered = ", ".join(
-            f"{change.path}: {change.before!r} -> {change.after!r}"
-            for change in changes
-        )
-        super().__init__(
-            "comparison requires exactly one effective target change; "
-            f"observed {len(changes)}: {rendered or 'none'}"
-        )
+    """A frozen evaluation does not carry the dependencies it is read by."""
 
 
 def effective_configuration_key(resolution: Manifest) -> EffectiveConfigurationKey:
@@ -124,77 +106,3 @@ def group_evaluations(
         )
         for fingerprint, (resolution_ids, trace_ids) in grouped.items()
     ]
-
-
-def compare_evaluations(
-    baseline: Evaluation,
-    candidate: Evaluation,
-    *,
-    resolve: Callable[[str], ResolvedRecord],
-    metric: str,
-) -> EvaluationComparison:
-    if baseline.test_set_version != candidate.test_set_version:
-        raise EvaluationDependencyError(
-            "evaluation test-set version pins differ: "
-            f"{baseline.test_set_version} != {candidate.test_set_version}"
-        )
-    if baseline.judge_resolution != candidate.judge_resolution:
-        raise EvaluationDependencyError(
-            "evaluation judge resolution pins differ: "
-            f"{baseline.judge_resolution} != {candidate.judge_resolution}"
-        )
-    if metric not in baseline.metrics or metric not in candidate.metrics:
-        raise EvaluationDependencyError(f"selected metric is not declared by both evaluations: {metric!r}")
-    baseline_ids = [case.golden_id for case in baseline.cases]
-    candidate_ids = [case.golden_id for case in candidate.cases]
-    if baseline_ids != candidate_ids:
-        raise EvaluationDependencyError(
-            f"evaluation golden ids differ: {baseline_ids!r} != {candidate_ids!r}"
-        )
-    baseline_resolution = resolve(baseline.target_resolution)
-    candidate_resolution = resolve(candidate.target_resolution)
-    if (
-        baseline_resolution.role != "resolution"
-        or candidate_resolution.role != "resolution"
-    ):
-        raise EvaluationDependencyError("an evaluation target pin is not a resolution")
-    before_key = effective_configuration_key(baseline_resolution)
-    after_key = effective_configuration_key(candidate_resolution)
-    before = {item.path: item.selected for item in before_key.reached}
-    after = {item.path: item.selected for item in after_key.reached}
-    paths = sorted(set(before) | set(after))
-    changes = [
-        ParameterChange(path=path, before=before.get(path), after=after.get(path))
-        for path in paths
-        if before.get(path) != after.get(path)
-    ]
-    if len(changes) != 1:
-        raise ComparisonRefusal(changes)
-    movements: list[CaseMovement] = []
-    for baseline_case, candidate_case in zip(
-        baseline.cases, candidate.cases, strict=True
-    ):
-        before_cell = next(cell for cell in baseline_case.metrics if cell.metric == metric)
-        after_cell = next(cell for cell in candidate_case.metrics if cell.metric == metric)
-        if not before_cell.passed and after_cell.passed:
-            movement = "improved"
-        elif before_cell.passed and not after_cell.passed:
-            movement = "regressed"
-        else:
-            movement = "unchanged"
-        movements.append(
-            CaseMovement(
-                golden_id=baseline_case.golden_id,
-                before=before_cell.passed,
-                after=after_cell.passed,
-                movement=movement,
-                metric=metric,
-            )
-        )
-    return EvaluationComparison(
-        baseline_trace_id=baseline.trace_id,
-        candidate_trace_id=candidate.trace_id,
-        changed_parameter=changes[0],
-        cases=movements,
-        configuration_groups=group_evaluations([baseline, candidate], resolve=resolve),
-    )

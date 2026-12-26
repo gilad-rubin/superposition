@@ -16,7 +16,6 @@ from sp.records import (
     Actor,
     Decision,
     Edge,
-    ImpactReport,
     Instance,
     Json,
     Manifest,
@@ -575,17 +574,11 @@ class _Scopes:
         overrides: Json,
         reason: str,
         authorization: AuthorizationResponse,
-        authorized_by: str | None = None,
-        connection: sqlite3.Connection | None = None,
-        created_at: str | None = None,
+        connection: sqlite3.Connection,
+        created_at: str,
     ) -> Manifest:
-        """Mint the next version manifest WITHOUT advancing the layer.
-
-        ``connection``/``created_at`` mirror ``_mint_instance_version``'s
-        two doors: None mints in its own transaction (the pre-minted
-        promotion candidates); a caller-owned connection writes inside the
-        caller's transaction (set_layer's atomic boundary).
-        """
+        """Mint the next version manifest WITHOUT advancing the layer, inside
+        the caller's transaction (set_layer's atomic boundary)."""
         space = str(current.state["space"])
         content_ref = self._write_instance_content(
             {"space": space, "overrides": overrides}
@@ -596,7 +589,7 @@ class _Scopes:
             kind="layer",
             version=current.version + 1,
             reason=reason,
-            authorized_by=authorized_by,
+            authorized_by=None,
             content_ref=content_ref,
             scope_id=instance.scope_id,
             authorization=authorization,
@@ -612,138 +605,12 @@ class _Scopes:
         )
         return version
 
-    def propose_promotion(
-        self, acting: Actor, *, scope: str, space: str, field: str, reason: str
-    ) -> Decision:
-        """Move one override one layer up, as a single gated decision.
-
-        Both new layer versions are pre-minted as the decision's candidates:
-        applied, the field leaves the lower layer's next version and enters
-        the upper's; rejected, both layers stay exactly where they were.
-        """
-        scope = self.get_scope(scope).id
-        lower_located = self._layer_at(scope, space)
-        if lower_located is None:
-            raise ValueError(
-                f"no layer for space {space!r} is attached at scope {scope!r}"
-            )
-        lower, lower_current = lower_located
-        lower_overrides = self._layer_overrides(lower_current)
-        if field not in lower_overrides:
-            raise ValueError(
-                f"layer {lower.name!r} carries no override for field {field!r}"
-            )
-        with self.borrow() as connection:
-            chain = _scope_chain(connection, scope)
-        upper_located = next(
-            _cascade_hits(chain[1:], lambda node: self._layer_at(node, space)),
-            None,
-        )
-        if upper_located is None:
-            raise ValueError(
-                f"no ancestor layer for space {space!r} exists above scope "
-                f"{scope!r} to promote into"
-            )
-        upper, upper_current = upper_located
-        value = lower_overrides[field]
-        authz = self.pdp.evaluate(
-            self._authorization_request(
-                acting,
-                act="layers.promote",
-                subject=space,
-                resource_type="transition",
-                scope=upper.scope_id,
-            )
-        )
-        self._require_authorized_or_requestable(authz)
-        decision_id = format_address("decision", uuid4().hex)
-        demoted = dict(lower_overrides)
-        del demoted[field]
-        promoted = {**self._layer_overrides(upper_current), field: value}
-        lower_next = self._layer_version_manifest(
-            acting,
-            instance=lower,
-            current=lower_current,
-            overrides=demoted,
-            reason=reason,
-            authorization=authz,
-            authorized_by=decision_id,
-        )
-        upper_next = self._layer_version_manifest(
-            acting,
-            instance=upper,
-            current=upper_current,
-            overrides=promoted,
-            reason=reason,
-            authorization=authz,
-            authorized_by=decision_id,
-        )
-        proposal = {
-            "kind": "layer",
-            "space": space,
-            "field": field,
-            "value": value,
-            "lower": {
-                "instance": lower.name,
-                "from_version": lower_current.id,
-                "to_version": lower_next.id,
-            },
-            "upper": {
-                "instance": upper.name,
-                "from_version": upper_current.id,
-                "to_version": upper_next.id,
-            },
-            "options": ["promote", "reject"],
-        }
-        created_at = utc_now()
-        with self.borrow() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            # Binding evaluation: the decision row parks or refuses on the
-            # write snapshot; the pre-minted candidates keep their receipts
-            # (content hashes — identical in an unchanged world).
-            authz = self._evaluate(
-                self._authorization_request(
-                    acting,
-                    act="layers.promote",
-                    subject=space,
-                    resource_type="transition",
-                    scope=upper.scope_id,
-                ),
-                connection=connection,
-                held=authz,
-            )
-            self._require_authorized_or_requestable(authz)
-            self._insert_decision_row(
-                connection,
-                decision_id=decision_id,
-                act="layers.promote",
-                subject=space,
-                proposal=proposal,
-                status="pending",
-                binding_status="exact",
-                scope_id=upper.scope_id,
-                acting=acting,
-                authorization=authz,
-                reason=reason,
-                created_at=created_at,
-                from_manifest=upper_current.id,
-                to_manifest=upper_next.id,
-                option_targets={
-                    "promote": upper_next.id,
-                    "reject": upper_current.id,
-                },
-            )
-            connection.commit()
-        decision = self.get_decision(decision_id)
-        self._emit_parked_access_request(authz, decision_id=decision.id)
-        return decision
-
     def fold_for_scope(self, scope: str, space: str) -> ScopeFold:
         """Fold the cascade for one scope and one space, root to leaf.
 
         Deeper overrides win per-field; untouched fields stay absent so the
         base space default flows. This runs ONLY at mint time (and for
-        previews/impact) — serving folds a sealed release (``fold_for_release``),
+        previews) — serving folds a sealed release (``fold_for_release``),
         never the current layers.
         """
         scope = self.get_scope(scope).id
@@ -934,34 +801,30 @@ class _Scopes:
     def create_edge(
         self, acting: Actor, *, scope: str, target: str, mode: str, reason: str
     ) -> Edge:
-        """Reference an upstream registered instance with an explicit mode.
+        """Pin an upstream registered instance's exact version.
 
         CREATE-ONLY (P9): an existing edge from this scope to this target
         refuses loudly, whatever its mode — re-choosing the mode or the
         selector is ``repoint_edge``, its own transition record. Only
         registered things participate: an ephemeral resolution has no
-        name, so no edge can point at it.
+        name, so no edge can point at it. A new track edge is refused: it
+        follows a tag, and nothing moves a tag any more.
         """
         scope = self.get_scope(scope).id
-        if mode not in {"track", "pin"}:
-            raise ValueError(f"edge mode must be 'track' or 'pin': {mode!r}")
+        if mode == "track":
+            raise ValueError(
+                "a track edge follows a tag, and nothing moves a tag any more; "
+                "create a pin edge to an exact version (kind/name@vN) instead"
+            )
+        if mode != "pin":
+            raise ValueError(f"edge mode must be 'pin': {mode!r}")
         parsed = self._parse_edge_target(target)
-        if mode == "pin":
-            if not parsed.is_version:
-                raise ValueError(
-                    f"a pin edge references an exact version (@vN): {target!r}"
-                )
-            selection = self.select_instance(target)
-            resolved_selector = selection.version.id
-        else:
-            if parsed.is_version:
-                raise ValueError(
-                    f"a track edge references a tag, not a version: {target!r}"
-                )
-            # The tag must already resolve — a track edge to an unset tag
-            # would make every fold refuse later, so refuse loudly now.
-            selection = self.select_instance(target)
-            resolved_selector = parsed.selector
+        if not parsed.is_version:
+            raise ValueError(
+                f"a pin edge references an exact version (@vN): {target!r}"
+            )
+        selection = self.select_instance(target)
+        resolved_selector = selection.version.id
         # An alias is a second name for ONE instance; the edge records the
         # canonical one, so one target is one edge however it was addressed.
         target_name = selection.instance.name
@@ -1079,7 +942,7 @@ class _Scopes:
             if row is None:
                 raise ValueError(
                     f"no edge from scope {scope!r} to {parsed.base!r} exists to "
-                    "repoint; create one with edges.track or edges.pin"
+                    "repoint; create one with edges.pin"
                 )
             existing = self._edge(row)
             pending_upgrade = connection.execute(
@@ -1246,52 +1109,3 @@ class _Scopes:
                     option_targets={"upgrade": new_version.id, "keep": pinned.id},
                 )
                 connection.commit()
-
-    def impact(self, scope: str) -> ImpactReport:
-        """What folds through the layers attached at one scope node."""
-        scope = self.get_scope(scope).id
-        with self.borrow() as connection:
-            layer_rows = connection.execute(
-                "SELECT * FROM instances WHERE kind='layer' AND scope_id=? "
-                "ORDER BY name",
-                (scope,),
-            ).fetchall()
-            layer_names = [str(row["name"]) for row in layer_rows]
-            version_ids: set[str] = set()
-            for name in layer_names:
-                for row in connection.execute(
-                    "SELECT * FROM manifests WHERE role='instance-version' AND subject=?",
-                    (name,),
-                ).fetchall():
-                    manifest = self._manifest(row)
-                    if (
-                        manifest.state.get("kind") == "layer"
-                        and manifest.state.get("instance") == name
-                    ):
-                        version_ids.add(manifest.id)
-            resolutions: list[str] = []
-            for row in connection.execute(
-                "SELECT * FROM manifests WHERE role='resolution' "
-                "ORDER BY created_at, id"
-            ).fetchall():
-                manifest = self._manifest(row)
-                if any(
-                    edge.relation == "folded-layer" and edge.target in version_ids
-                    for edge in manifest.provenance
-                ):
-                    resolutions.append(manifest.id)
-            affected = set(resolutions)
-            instances = [
-                f"{row['kind']}/{row['name']}"
-                for row in connection.execute(
-                    "SELECT * FROM instances ORDER BY kind, name"
-                ).fetchall()
-                if str(row["birth_manifest"]) in affected
-            ]
-        return ImpactReport(
-            scope=scope,
-            layers=[f"layer/{name}" for name in layer_names],
-            resolutions=resolutions,
-            instances=instances,
-            count=len(resolutions),
-        )

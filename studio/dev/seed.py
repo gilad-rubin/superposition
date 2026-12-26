@@ -65,6 +65,7 @@ from fastapi.responses import FileResponse  # noqa: E402
 
 from projects.handbook_demo import (  # noqa: E402
     HandbookSession,
+    content_with_case,
     handbook_agent_space,
     handbook_judge_space,
     demo_qa_space,
@@ -95,6 +96,7 @@ from sp.gate import SESSION_COOKIE, init_gate, login_url  # noqa: E402
 from sp.records import (  # noqa: E402
     Actor,
     AgentRun,
+    Decision,
     Exploration,
     InstanceVersion,
 )
@@ -515,7 +517,7 @@ def seed(
         reason="bind the desk serving profile to the support KB",
     )
 
-    # --- an empty test set (goldens arrive through decisions, not seeding)
+    # --- an empty test set (cases arrive in the versions published below)
     create(
         "test-set",
         "handbook-goldens",
@@ -645,40 +647,39 @@ def seed(
         )
     print("  recorded four traced retrievals and one traced judgment")
 
-    # --- the test-set lifecycle (U14 fixture): the agent PROPOSES goldens
-    # from recorded answers; a person admits one and one stays parked. Host-
-    # side store call: the HTTP golden door is Phoenix-gated by env posture,
-    # while the verb itself only needs an answer trace the dev bridge holds.
-    gate_store = GateStore(data_dir)
-    actor_ids = {actor.name: actor for actor in gate_store.list_actors()}
-    test_set_pin = expert.instances.select("test-set/handbook-goldens")
-    admitted = expert.test_set(test_set_pin.pin)
-    if not admitted.goldens:
-        parked = _propose_golden(
-            gate_store,
-            actor_ids["noam"],
-            source=sla_answer,
-            bridge=bridge,
-            expected_answer="Support Ops - SLA credits and escalation",
-            reason="retain the SLA credit regression case",
+    # --- the test-set lifecycle (U14 fixture): the agent PROPOSES the next
+    # version with one case from a recorded answer; a person publishes one and
+    # one stays parked.
+    def propose_case(source: AgentRun, expected_answer: str, reason: str) -> Decision:
+        test_set = agent.instances.select("test-set/handbook-goldens")
+        return test_set.propose(
+            content=content_with_case(
+                test_set.content(),
+                bridge.answer_trace(source.trace_id),
+                expected_answer=expected_answer,
+                proposing_actor=noam.actor.id,
+            ),
+            reason=reason,
         )
-        test_set_pin.decide(
-            parked, option="approve", reason="admit the regression case"
-        )
-        _propose_golden(
-            gate_store,
-            actor_ids["noam"],
-            source=checklist_answer,
-            bridge=bridge,
-            expected_answer="verify customer, invoice, amount, reason, and approver",
-            reason="propose the refund-round checklist case",
-        )
-        print("  admitted one golden; one proposal left parked")
 
-    # --- evaluations (U14 fixture): baseline vs candidate differing in
-    # EXACTLY one thing — WHICH knowledge base serves, which is now the
-    # profile's binding rather than a value — re-recorded on the RAM bridge
-    # every boot against the same content-addressed pins.
+    regression_case = propose_case(
+        sla_answer,
+        "Support Ops - SLA credits and escalation",
+        "retain the SLA credit regression case",
+    )
+    expert.instances.select("test-set/handbook-goldens").decide(
+        regression_case, option="publish", reason="publish the regression case"
+    )
+    propose_case(
+        checklist_answer,
+        "verify customer, invoice, amount, reason, and approver",
+        "propose the refund-round checklist case",
+    )
+    print("  published one case; one proposal left parked")
+
+    # --- evaluations: the release evidence for a baseline and a candidate
+    # that serve from different knowledge bases — re-recorded on the RAM
+    # bridge every boot against the same content-addressed pins.
     current_test_set = expert.instances.select("test-set/handbook-goldens")
     judge = operator.runnable("handbook-judge", space=handbook_judge_space)
     baseline_eval = serving.evaluate(
@@ -702,9 +703,11 @@ def seed(
     print("  recorded baseline + candidate evaluations on the dev bridge")
 
     # --- releases + the deployment pointer (U13 fixture): seal both
-    # evaluated candidates; ship the baseline (a resolved tag move with
-    # who/when/why); leave the candidate's set-live decision PENDING so the
+    # evaluated candidates; ship the baseline (a resolved set-live decision
+    # with who/when/why); leave the candidate's set-live decision PENDING so the
     # Studio session actor can flip it — its evidence shows the regression.
+    gate_store = GateStore(data_dir)
+    proposer = next(item for item in gate_store.list_actors() if item.name == "noam")
     kb_store = KnowledgeBaseStore(gate_store)
     sealer = operator.runnable("handbook-agent", space=handbook_agent_space)
     baseline_release = sealer.seal(
@@ -719,7 +722,7 @@ def seed(
         operator.resolve("demo-prod")
     except NotFound:
         shipped = kb_store.propose_live(
-            actor_ids["noam"],
+            proposer,
             name="demo-prod",
             release_id=baseline_release.id,
             evidence=[baseline_eval.trace_id],
@@ -733,7 +736,7 @@ def seed(
     pending_acts = {item.act for item in operator.pending()}
     if "deployments.set-live" not in pending_acts:
         kb_store.propose_live(
-            actor_ids["noam"],
+            proposer,
             name="demo-prod",
             release_id=candidate_release.id,
             evidence=[candidate_eval.trace_id],
@@ -748,32 +751,6 @@ def seed(
     print(f"  recorded resolutions: {len(operator.list_resolutions())}")
     world.close()
     return credentials
-
-
-def _propose_golden(
-    gate_store: GateStore,
-    proposer,
-    *,
-    source,
-    bridge: InMemoryBridge,
-    expected_answer: str,
-    reason: str,
-) -> str:
-    """Park one golden proposal; return the parked decision id."""
-    try:
-        decision = gate_store.propose_golden(
-            proposer,
-            instance="handbook-goldens",
-            answer=bridge.answer_trace(source.trace_id),
-            expected_answer=expected_answer,
-            reason=reason,
-        )
-        return decision.id
-    except GateRefusal as error:
-        context = error.context or {}
-        if context.get("reason") != "approval_required":
-            raise
-        return str(context["access_request"]["id"])
 
 
 def attach_dev_doors(
@@ -791,9 +768,6 @@ def attach_dev_doors(
       GET /dev-login            -> fresh Maya Studio session via canonical auth
       GET /graphs               -> runnables whose space builds a hypergraph
       GET /graphs/{runnable}    -> that graph's OWN visualize() HTML (G14-4)
-      GET /evaluations          -> frozen Evaluation records off the bridge
-      GET /evaluations/compare  -> sp.evaluation.compare_evaluations output
-                                   (the ONE implementation, never re-done)
       GET /explore              -> HandbookSession.explore
       GET|POST /chat            -> the DevChatDoor
 
@@ -806,12 +780,6 @@ def attach_dev_doors(
     loopback — the one auth implementation, not a re-implementation.
     """
     from fastapi.responses import HTMLResponse, RedirectResponse
-
-    from sp.evaluation import (
-        ComparisonRefusal,
-        EvaluationDependencyError,
-        compare_evaluations,
-    )
 
     ledger: dict[str, Credential] = credentials if credentials is not None else {}
 
@@ -946,31 +914,6 @@ def attach_dev_doors(
                 detail=f"runnable {runnable!r} builds no hypergraph in this world",
             )
         return HTMLResponse(html)
-
-    @gate.get("/evaluations")
-    def evaluations(request: HttpRequest) -> list[dict]:
-        require_identity(request)
-        return [
-            bridge.evaluation(trace_id).model_dump(mode="json")
-            for trace_id in bridge.evaluation_trace_ids()
-        ]
-
-    @gate.get("/evaluations/compare")
-    def compare(
-        baseline: str, candidate: str, metric: str, request: HttpRequest
-    ) -> dict:
-        require_identity(request)
-        store = GateStore(data_dir)
-        try:
-            comparison = compare_evaluations(
-                bridge.evaluation(baseline),
-                bridge.evaluation(candidate),
-                resolve=store.resolve,
-                metric=metric,
-            )
-        except (ComparisonRefusal, EvaluationDependencyError, ValueError) as error:
-            raise HTTPException(status_code=409, detail=str(error)) from error
-        return comparison.model_dump(mode="json")
 
     # ------------------------------------------------------------------
     # #22 — explore, moved OUT of the core Gate. The exploration itself is

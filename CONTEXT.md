@@ -17,7 +17,7 @@ A registered, named, invocable definition: code reference, optional configuratio
 _Avoid_: task, pipeline, job
 
 **Instance**:
-A registered, named thing born from a space — a KB, an agent, a test set, a product variant. Accumulates versions over its life. Every kind belongs to one of two families: **config-backed** (named identity, no durable state — an agent, an eval composition; creating one saves a named point in a config space, v1 exists immediately, no run) or **state-backed** (identity plus durable state — a KB; creating one runs the kind's creation operation, a recorded run). A state-backed instance's version is a deliberate shape change; its content revision is a run-time stamp, never the version identity.
+A registered, named thing born from a space — a KB, an agent, a test set, a product variant. Accumulates versions over its life. Every kind belongs to one of three families: **config-backed** (named identity, no durable state — an agent, an eval composition; creating one saves a named point in a config space, v1 exists immediately, no run), **document-payload** (its content is the version — a layer, a test set, a rubric; each publish is the next version) or **state-backed** (identity plus durable state — a KB; creating one runs the kind's creation operation, a recorded run). A state-backed instance's version is a deliberate shape change; its content revision is a run-time stamp, never the version identity.
 _Avoid_: asset, object
 
 **Actor**:
@@ -51,7 +51,7 @@ One immutable state of an instance, created by an applied change; carries parent
 _Avoid_: snapshot, revision
 
 **Verdict**:
-One actor's structured judgment about one exact subject under one exact rubric version. An observation — it changes nothing by itself.
+One actor's structured judgment about one exact subject under one exact rubric version. An observation — it changes nothing by itself. sp has no verdict record of its own: the product keeps its labels, as ordinary gated documents or in its own store.
 _Avoid_: feedback, score, annotation (platform words)
 
 **Decision**:
@@ -131,11 +131,8 @@ A registered record (`sp://scope/…`) with a display path and a nullable parent
 An ordinary registered instance attached to a scope node, holding that node's sparse config/instruction overrides. Serving resolves the cascade by walking the scope path root→leaf and folding layers per-field — overrides win, everything untouched keeps flowing from below. Never copies.
 
 **Track / Pin / Seed**:
-The three modes a cross-layer reference can carry, chosen per edge. **Track** — reference a tag (`helpdesk@prod`); upstream moves flow into your next draft automatically (production is still isolated by the release gate). **Pin** — reference a version (`helpdesk@v7`); nothing moves, and an upstream release parks an upgrade suggestion at your scope for your owner to decide. **Seed** — create-from with provenance; a new identity that never hears from upstream again. Pinning costs no duplication — records are content-addressed; copy semantics over link storage. Only registered things participate: an ephemeral resolution has no name, so no edge can point at it.
+The three modes a cross-layer reference can carry, chosen per edge. **Track** — reference a tag (`helpdesk@prod`); an existing store's track edges still read and fold, but no act moves a tag any more, so a new one is refused. **Pin** — reference a version (`helpdesk@v7`); nothing moves, and an upstream release parks an upgrade suggestion at your scope for your owner to decide. **Seed** — create-from with provenance; a new identity that never hears from upstream again. Pinning costs no duplication — records are content-addressed; copy semantics over link storage. Only registered things participate: an ephemeral resolution has no name, so no edge can point at it.
 _Avoid_: symlink, hard copy, fork (except for deliberate new-operation forks at the code plane)
-
-**Promote**:
-The decision that moves an override up a layer — station → workspace → base. "Good for both workspaces" means promote it, not copy it.
 
 **Variant** (long form: Product Variant):
 A scope node plus its attached layer and native content — one named deployment of the product (a workspace: Beacon, Atlas) with its own documents, its own overrides, its own releases. Owned by someone, evolving for months. Variants diverge by configuration, never by copy-pasted code; a genuinely different flow is a new registered operation, a visible fork on the record.
@@ -185,14 +182,14 @@ _Avoid_: delete, archive, tombstone-by-rename
 The rare, supervised exception to append-only, for legal deletion of content (e.g. a customer-identifying document). The content's history is rewritten under a decision, and a visible erasure record — when, on whose authority, over which subject — remains where the content was. Records never silently disappear; an erasure is the one sanctioned chain-break, itself recorded.
 
 **Bridge**:
-The adapter PACKAGE connecting superposition to one team's chosen external platform (telemetry, eval, flags). Not one interface: a bridge implements a subset of the narrow provider interfaces — Telemetry Reader (typed trace-filter queries), Dataset Materializer (one-way materialization + version reads), Experiment Reader (read-only normalized drafts), Annotation Provider (score/annotation read+write) — each answering one question. Stamps pins outward, reads by reference inward; copies only when sp mints an authoritative artifact (an admitted Golden, frozen evidence). Authority verbs (freeze, ship) never sit on a provider interface. Superposition commits to no platform; metrics derived from runs belong to the observability platform — queried through the bridge, never copied.
+The adapter PACKAGE connecting superposition to one team's chosen external platform (telemetry, eval, flags). Not one interface: a bridge implements a subset of the narrow provider interfaces — Telemetry Reader (typed trace-filter queries), Dataset Materializer (one-way materialization + version reads), Experiment Reader (read-only normalized drafts) — each answering one question. Stamps pins outward, reads by reference inward; copies only when sp mints an authoritative artifact (a published Golden, frozen evidence). Authority verbs (freeze, ship) never sit on a provider interface. Superposition commits to no platform; metrics derived from runs belong to the observability platform — queried through the bridge, never copied.
 _Avoid_: integration, sync, Bridge-as-one-fat-interface
 
 **Principal Expert**:
 The one human accountable for a project's quality; owns shared instructions and resolves expert conflicts.
 
 **Golden**:
-A curated test example. Enters a test-set instance only through a decision resolved by the required expert. **Case** is the plain-register surface word for a test-set member (a proposed case becomes a golden when its decision approves it) — UI copy says "case"; docs and records say golden.
+A curated test example: one item of a test set, which is an ordinary gated document. It enters in a published version of the set, or in one an agent proposes and a person decides. **Case** is the plain-register surface word for a test-set member — UI copy says "case"; docs and records say golden.
 
 ### Surfaces
 

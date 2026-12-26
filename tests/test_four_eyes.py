@@ -190,11 +190,11 @@ def test_the_demand_is_recorded_as_a_chained_policy_manifest() -> None:
 
 
 def test_a_born_resolved_decision_is_exempt_by_construction() -> None:
-    """tags.move resolves at birth, so it never reaches the apply gate."""
+    """manifests.recall resolves at birth, so it never reaches the apply gate."""
     with sp.local.sandbox(operator="maya") as world:
         maya = world.login()
         maya.set_policy(
-            act="tags.move",
+            act="manifests.recall",
             scope=sp.ROOT,
             four_eyes=True,
             reason="four-eyes everywhere, even where it cannot bite",
@@ -204,16 +204,16 @@ def test_a_born_resolved_decision_is_exempt_by_construction() -> None:
         )
         version = maya.instances.create(
             kind="definition",
-            name="tagged-definition",
+            name="recalled-definition",
             content={"body": "the evaluated Definition"},
             reason="record the evaluated Definition",
             scope=sp.ROOT,
         )
 
-        moved = maya.tags.move(version, "blessed", reason="name the good version")
+        recalled = maya.recall(version.id, reason="take the version back")
 
-        assert moved.status == "resolved"
-        assert moved.resolved_by == maya.me.actor.id
+        assert recalled.status == "resolved"
+        assert recalled.resolved_by == maya.me.actor.id
 
 
 def test_turning_the_demand_off_restores_the_single_actor_path() -> None:

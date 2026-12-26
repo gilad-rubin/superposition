@@ -359,24 +359,8 @@ SEEDED_KIND_MANIFESTS: tuple[KindManifest, ...] = (
             "attached": "Bound to its target space — its overrides apply there.",
         },
         icon="layers",
-        actions=["layers.create", "layers.set", "layers.seed", "layers.promote"],
+        actions=["layers.create", "layers.set", "layers.seed"],
         decision_schemas=[
-            DecisionSchema(
-                act="layers.promote",
-                options=[
-                    DecisionOptionSchema(
-                        name="promote",
-                        label="Promote",
-                        effect="move the override one layer up",
-                    ),
-                    DecisionOptionSchema(
-                        name="reject",
-                        label="Reject",
-                        effect="leave both layers untouched",
-                    ),
-                ],
-                source="authored",
-            ),
             DecisionSchema(
                 act="edges.upgrade",
                 options=[
@@ -480,7 +464,7 @@ SEEDED_KIND_MANIFESTS: tuple[KindManifest, ...] = (
     ),
     KindManifest(
         kind="test-set",
-        family="config-backed",
+        family="document-payload",
         # The record noun stays test-set; the product word is Datasets
         # (PRD 0014's vocabulary — gated, versioned, agents propose-only).
         label="Datasets",
@@ -492,19 +476,24 @@ SEEDED_KIND_MANIFESTS: tuple[KindManifest, ...] = (
         ],
         lifecycle=["curating", "ready"],
         lifecycle_meanings={
-            "curating": "Cases are still being gathered and admitted.",
+            "curating": "Cases are still being gathered.",
             "ready": "Curated — stable enough to score against.",
         },
         icon="beaker",
-        actions=["instances.create", "test-sets.admit-golden"],
+        actions=["instances.create", "instances.publish", "test-sets.retire-golden"],
         decision_schemas=[
             DecisionSchema(
-                act="test-sets.admit-golden",
+                act="instances.publish",
                 options=[
                     DecisionOptionSchema(
-                        name="admit",
-                        label="Admit",
-                        effect="add the curated case to the next version",
+                        name="publish",
+                        label="Publish",
+                        effect="make this the current version",
+                    ),
+                    DecisionOptionSchema(
+                        name="keep",
+                        label="Keep",
+                        effect="stay on the current version",
                     ),
                 ],
                 source="authored",

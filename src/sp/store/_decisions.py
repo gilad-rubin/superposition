@@ -42,7 +42,7 @@ SINGLE_OPTION_BY_ACT: dict[str, str] = {
 class _Decisions:
     """decisions seam methods of GateStore (composed in sp.store._core)."""
 
-    def _apply_promotion(
+    def _close_promotion(
         self,
         connection: sqlite3.Connection,
         row: sqlite3.Row,
@@ -53,82 +53,29 @@ class _Decisions:
         selection: InstanceWritePin | None = None,
         answer: Json | None = None,
     ) -> Manifest:
-        """Apply or reject a promotion — one decision moving two layers.
+        """Close a promotion an earlier version parked: ``reject`` leaves both layers as they are.
 
-        Owns its WHOLE lifecycle (option validation, authorize, writes,
-        commit); ``selection`` is accepted for the uniform handler signature
-        and ignored, exactly as the old early-return dispatch ignored it.
+        ``promote`` refuses. The default handler would advance the upper
+        layer alone and leave the override in the lower one too.
         """
         del selection, answer
-        decision_id = str(row["id"])
-        option_targets = json.loads(row["option_targets"])
-        if option not in option_targets:
-            raise ValueError(
-                f"decision {decision_id} does not offer option {option!r}"
+        if option != "reject":
+            raise GateRefusal(
+                f"decision {row['id']} can only be rejected: layer promotion was "
+                "removed; set the override on the upper layer with layers.set"
             )
-        proposal = json.loads(row["proposal"])
-        sides = {}
-        for side in ("lower", "upper"):
-            name = str(proposal[side]["instance"])
-            instance_row = connection.execute(
-                "SELECT * FROM instances WHERE kind='layer' AND name=?", (name,)
-            ).fetchone()
-            if instance_row is None:
-                raise GateRefusal(f"promotion layer no longer exists: {name!r}")
-            instance = self._instance(instance_row)
-            if instance.current_manifest != proposal[side]["from_version"]:
-                reason = (
-                    f"stale promotion {decision_id}: layer {name!r} is at "
-                    f"{instance.current_manifest!r}, expected "
-                    f"{proposal[side]['from_version']!r}"
-                )
-                raise GateRefusal(
-                    reason,
-                    context={
-                        "reason": reason,
-                        "code": "stale_subject",
-                        "current": instance.current_manifest,
-                        "pinned": proposal[side]["from_version"],
-                    },
-                )
-            sides[side] = instance
-        authz = self._authorize_application(
-            connection, row, acting, act="layers.promote"
-        )
-        target_id = str(option_targets[option])
-        self._refuse_recalled_target(connection, target_id)
-        if option == "promote":
-            for side in ("lower", "upper"):
-                connection.execute(
-                    "UPDATE instances SET current_manifest=? "
-                    "WHERE kind='layer' AND name=?",
-                    (
-                        str(proposal[side]["to_version"]),
-                        sides[side].name,
-                    ),
-                )
-        self._record_decision_resolution(
+        selected_target = self._bound_option_target(connection, row, option)
+        authorization = self._authorize_application(connection, row, acting)
+        return self._resolve_applied_decision(
             connection,
-            decision_id=decision_id,
-            acting=acting,
-            authorization=authz,
+            row,
+            acting,
+            authorization,
             option=option,
             reason=reason,
-            application={
-                "from_manifest": row["from_manifest"],
-                "to_manifest": target_id,
-                "applied_by": acting.id,
-            },
+            selected_target=selected_target,
+            target=self._require_target_manifest(connection, selected_target),
         )
-        connection.commit()
-        if option == "promote":
-            for side in ("lower", "upper"):
-                self._park_pin_upgrades(
-                    acting,
-                    instance=sides[side],
-                    new_version=self.resolve(str(proposal[side]["to_version"])),
-                )
-        return self.resolve(target_id)
 
     def park_transition(
         self,
@@ -550,8 +497,8 @@ class _Decisions:
         ``authorization=None`` is the system shape (`_park_pin_upgrades`): the
         gate itself parks the decision, so both authorization receipt columns
         stay NULL. ``resolution_option`` marks a decision resolved at birth
-        (tags.move, manifests.recall) by the same actor under the same
-        authorization receipt as the proposal.
+        (manifests.recall) by the same actor under the same authorization
+        receipt as the proposal.
         """
         lineage = _canonical(self._lineage(connection, acting.id))
         authorization_decision = (
@@ -753,19 +700,10 @@ class _Decisions:
         option: str,
         reason: str = "apply",
         selection: InstanceWritePin | None = None,
-        edits: Json | None = None,
         answer: Json | None = None,
     ) -> Manifest | Decision:
         if option == "retire" and not reason.strip():
             raise ValueError("retiring a test-set case requires a reason")
-        if edits is not None:
-            self._rebind_admitted_case_edits(
-                acting,
-                decision_id=decision_id,
-                option=option,
-                reason=reason,
-                edits=edits,
-            )
         with self.borrow() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
@@ -884,8 +822,8 @@ class _Decisions:
 
         THE pre-authorize step every apply handler passes through, so the
         decision and its proposer reach the gate's four-eyes predicate on
-        every application. Born-resolved decisions (tags.move,
-        manifests.recall) never reach apply and are exempt by construction.
+        every application. Born-resolved decisions (manifests.recall)
+        never reach apply and are exempt by construction.
         """
         return self.authorize(
             acting,
@@ -1299,9 +1237,9 @@ class _Decisions:
     # share one signature: (self, connection, row, acting, *, option, reason,
     # selection) → Manifest, and each owns its own commit.
     #
-    # Two acts write decisions but NEVER pass through apply_decision, so they
-    # have no entry here BY DESIGN: tags.move and manifests.recall are
-    # resolved at birth inside move_tag / recall_manifest.
+    # manifests.recall writes decisions but NEVER passes through
+    # apply_decision, so it has no entry here BY DESIGN: it is resolved at
+    # birth inside recall_manifest.
     #
     # _pending_sentence renders a UI sentence per act — keep its vocabulary
     # in sync with this table's.
@@ -1309,7 +1247,7 @@ class _Decisions:
         str, Callable[..., Manifest | Decision]
     ] = {
         "edges.upgrade": _apply_edge_upgrade,
-        "layers.promote": _apply_promotion,
+        "layers.promote": _close_promotion,
         "instances.create": _apply_instance_create,
         "deployments.set-live": _apply_deployment_go_live,
         "runs.interrupt": _resolve_interrupt,

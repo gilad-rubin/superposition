@@ -6,14 +6,14 @@ from dataclasses import dataclass
 
 import pytest
 from hypster import HP
-from projects.handbook_demo import load_serving_profile, split_serving_profile
+from projects.handbook_demo import content_with_case
 from projects.handbook_demo.store import KnowledgeBaseStore
 
 import sp
 import sp.store._core as store_core
 from sp.bridge import PhoenixBridge
 from sp.gate import init_gate
-from sp.records import AnswerTrace, Evaluation, EvaluationCase, MetricCell
+from sp.records import AnswerTrace, EvaluationCase, MetricCell
 from sp.store import SCHEMA_VERSION, GateRefusal, GateStore
 from tests.test_slice4 import memory_golden_handbook_world, memory_world
 
@@ -93,46 +93,45 @@ def test_f3_f4_metric_vectors_and_production_rows_stay_separate() -> None:
     assert [(item.metric, item.passed) for item in after] == [("A", 1), ("B", 0)]
 
 
-def test_f3_comparison_selects_each_metric_truthfully(memory_world) -> None:
-    runnable = memory_world.operator.runnables.register(
-        "metric-compare", space=compat_space, scope="sp://scope/root"
-    )
-    before_resolution = runnable.configure(values={"mode": "retained"}).resolution
-    after_resolution = runnable.configure(values={"mode": "retired"}).resolution
-    before_case = _case(population="curated", a=False, b=True).model_copy(update={"target_resolution": before_resolution.id})
-    after_case = _case(population="curated", a=True, b=False).model_copy(update={"golden_id": before_case.golden_id, "target_resolution": after_resolution.id})
-    def evaluation(trace: str, resolution: str, case: EvaluationCase) -> Evaluation:
-        aggregates = PhoenixBridge.evaluation_aggregates([case], metrics=["A", "B"])
-        return Evaluation(trace_id=trace, target_resolution=resolution, test_set_version="test-set", judge_resolution="judge", metrics=["A", "B"], cases=[case], aggregates=aggregates)
-    baseline = evaluation("before", before_resolution.id, before_case)
-    candidate = evaluation("after", after_resolution.id, after_case)
-    assert memory_world.operator.compare_evaluations(baseline, candidate, metric="A").cases[0].movement == "improved"
-    assert memory_world.operator.compare_evaluations(baseline, candidate, metric="B").cases[0].movement == "regressed"
-
-
-def test_f2_approve_uses_decider_edits_and_retire_requires_reason(memory_world) -> None:
+def test_f2_a_case_is_published_and_retiring_it_requires_a_reason(memory_world) -> None:
     store = GateStore(memory_world.data_dir)
-    agent = next(actor for actor in store.list_actors() if actor.role == "agent")
     expert = next(actor for actor in store.list_actors() if actor.role == "expert")
-    kb_name, profile_values = split_serving_profile(load_serving_profile())
-    memory_world.expert.instances.create(scope="sp://scope/root", kind="test-set", name="handbook-goldens", using="handbook-agent", values=profile_values, uses={"kb": memory_world.expert.instances.select(f"knowledge-base/{kb_name}")}, reason="birth wave 7 test set")
-    answer = AnswerTrace(trace_id="wave7-run", question="draft question", answer="observed", resolution=memory_world.operator.list_resolutions()[0].id, content=[])
-    with pytest.raises(GateRefusal) as parked:
-        store.propose_golden(agent, instance="handbook-goldens", answer=answer, expected_answer="draft expected", reason="propose case")
-    decision = store.get_decision(parked.value.context["access_request"]["id"])
-    applied = memory_world.expert.instances.select("test-set/handbook-goldens").decide(
-        decision.id, option="approve", reason="approve edited case",
-        edits={"question": "edited question", "expected_answer": "edited expected"},
+    memory_world.expert.instances.create(
+        scope="sp://scope/root",
+        kind="test-set",
+        name="handbook-goldens",
+        content={"items": []},
+        reason="birth the wave 7 test set",
     )
-    admitted = memory_world.expert.test_set(applied.id).goldens[-1]
-    assert (admitted.question, admitted.expected_answer) == ("edited question", "edited expected")
-    assert admitted.origin.model_dump() == {"kind": "run", "run": "wave7-run"}
+    answer = AnswerTrace(
+        trace_id="wave7-run",
+        question="question",
+        answer="observed",
+        resolution=memory_world.operator.list_resolutions()[0].id,
+        content=[],
+    )
+    test_set = memory_world.agent.instances.select("test-set/handbook-goldens")
+    decision = test_set.propose(
+        content=content_with_case(
+            test_set.content(),
+            answer,
+            expected_answer="expected",
+            proposing_actor=memory_world.agent.me.actor.id,
+        ),
+        reason="propose case",
+    )
+    applied = memory_world.expert.instances.select("test-set/handbook-goldens").decide(
+        decision.id, option="publish", reason="publish the case"
+    )
+    published = memory_world.expert.test_set(applied.id).goldens[-1]
+    assert (published.question, published.expected_answer) == ("question", "expected")
+    assert published.origin.model_dump() == {"kind": "run", "run": "wave7-run"}
 
     with pytest.raises(ValueError, match="requires a reason"):
         store.retire_golden(
             expert,
             instance="handbook-goldens",
-            golden_id=admitted.id,
+            golden_id=published.id,
             reason="",
             selection=memory_world.expert.instances.select(
                 "test-set/handbook-goldens"
@@ -140,7 +139,7 @@ def test_f2_approve_uses_decider_edits_and_retire_requires_reason(memory_world) 
         )
     retired_version = memory_world.expert.instances.select(
         "test-set/handbook-goldens"
-    ).retire_case(admitted.id, reason="case is obsolete")
+    ).retire_case(published.id, reason="case is obsolete")
     assert memory_world.expert.test_set(retired_version.id).goldens == []
 
 

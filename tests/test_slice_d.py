@@ -180,7 +180,7 @@ def test_w13_kind_manifests_are_seeded_declarations(
         # the Host registers at boot.
         assert knowledge_base.creation_operation == "create-knowledge-base"
         assert gate.kind("product-variant").family == "config-backed"
-        assert gate.kind("test-set").family == "config-backed"
+        assert gate.kind("test-set").family == "document-payload"
         assert gate.kind("layer").family == "document-payload"
         assert {
             row.subject
@@ -202,10 +202,10 @@ def test_w13_kind_manifests_are_seeded_declarations(
             decision_schemas=[
                 # G7: hand-authored and graph-derived fit the same shape.
                 DecisionSchema(
-                    act="test-sets.admit-golden",
+                    act="test-sets.retire-golden",
                     options=[
                         DecisionOptionSchema(
-                            name="admit", label="Admit", effect="add the case"
+                            name="retire", label="Retire", effect="drop the case"
                         ),
                     ],
                     source="authored",

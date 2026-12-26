@@ -37,7 +37,7 @@ const BINDING_COLORS: Record<PendingWorkItem["binding_status"], BadgeColor> = {
 const ACT_LABELS: Record<string, string> = {
   "instances.create": "new instance",
   "instances.upload": "upload",
-  "test-sets.admit-golden": "admit case",
+  "instances.publish": "new version",
   "deployments.set-live": "go live",
   "runs.interrupt": "question from a run",
 };

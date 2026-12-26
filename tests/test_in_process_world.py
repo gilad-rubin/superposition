@@ -98,9 +98,7 @@ def test_the_gate_answers_the_same_through_both_doors(door: Door) -> None:
     assert "/desk" in [scope.display_path for scope in session.scopes.list()]
 
     # Content birth, then an explicit next version, then the whole history.
-    # The seeded ``test-set`` kind is config-backed, so a content-backed
-    # instance needs a document-payload kind — registering it is one more
-    # gated act both doors must carry.
+    # Registering the document kind is one more gated act both doors must carry.
     session.register_kind(KindManifest(kind="definition", family="document-payload"))
     born = session.instances.create(
         kind="definition",

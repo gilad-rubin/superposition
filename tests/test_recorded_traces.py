@@ -9,12 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from projects.handbook_demo import handbook_agent_space
-from sp import ComparisonRefusal, EvaluationDependencyError, PhoenixBridge, Trace
-from tests.test_slice4 import World, memory_golden_handbook_world, memory_world
+from sp import PhoenixBridge, Trace
 from sp.local import InMemoryBridge, RecordedBridge
-
-__all__ = ["memory_golden_handbook_world", "memory_world"]
 
 
 RECORDING = Path(__file__).with_name("recordings") / "handbook-traces.json"
@@ -87,49 +83,6 @@ def test_slice4_recorded_answer_keeps_exact_golden_subject(
         ).hexdigest()
         != digest
     )
-
-
-def test_slice4_in_memory_verdict_preserves_actor_and_trace_subject() -> None:
-    bridge = InMemoryBridge(
-        project_name="verdict-counterpart",
-        principal_user_id="phoenix-user-dan",
-    )
-    with bridge.stamp(
-        "handbook-agent.run",
-        resolution="sp://manifest/" + "1" * 64,
-        content=["sp://manifest/" + "2" * 64, "sp://manifest/" + "3" * 64],
-        inputs={"question": "What price?"},
-    ) as root:
-        with bridge.stamp(
-            "handbook-agent.result",
-            resolution="sp://manifest/" + "1" * 64,
-            content=["sp://manifest/" + "2" * 64, "sp://manifest/" + "3" * 64],
-            inputs={"question": "What price?"},
-        ) as result:
-            result.set_attribute("output.value", "No price")
-        trace_id = format(root.get_span_context().trace_id, "032x")
-
-    verdict = bridge.file_verdict(
-        trace_id=trace_id,
-        actor_id="sp://actor/dan",
-        expected_user_id="phoenix-user-dan",
-        correct=False,
-        unsafe_omission=True,
-        note="price omitted",
-    )
-
-    assert verdict.trace_id == trace_id
-    assert verdict.actor == "sp://actor/dan"
-    assert verdict.external_user_id == "phoenix-user-dan"
-    with pytest.raises(ValueError, match="principal"):
-        bridge.file_verdict(
-            trace_id=trace_id,
-            actor_id="sp://actor/dan",
-            expected_user_id="another-user",
-            correct=False,
-            unsafe_omission=True,
-            note="spoofed",
-        )
 
 
 def test_slice4_recorded_evaluation_fold_refuses_inconsistent_pins(
@@ -206,100 +159,6 @@ def test_slice4_recorded_evaluation_fold_refuses_inconsistent_pins(
     )
     with pytest.raises(ValueError, match="aggregate does not match frozen cases"):
         refusing.evaluation(trace_id)
-
-
-def test_slice4_public_comparison_uses_recorded_evaluation_dependencies(
-    recorded_bridge: tuple[RecordedBridge, dict[str, object]],
-    memory_world: World,
-) -> None:
-    bridge, payload = recorded_bridge
-    captured = bridge.evaluation(str(payload["evaluation"]["trace_id"]))  # type: ignore[index]
-    runnable = memory_world.operator.runnable(
-        "handbook-agent", space=handbook_agent_space
-    )
-    # Every candidate is configured over the SAME bound corpus, so the one
-    # changed parameter the comparison reports is genuinely the only change.
-    kb = memory_world.operator.instances.select("knowledge-base/handbook-kb")
-    baseline_resolution = runnable.configure(
-        values={"index": "default", "use_citations": False, "retrieval_limit": 1},
-        uses={"kb": kb},
-    ).resolution
-    candidate_resolution = runnable.configure(
-        values={"index": "alternate", "use_citations": False, "retrieval_limit": 1},
-        uses={"kb": kb},
-    ).resolution
-    confounded_resolution = runnable.configure(
-        values={"index": "alternate", "use_citations": True, "retrieval_limit": 1},
-        uses={"kb": kb},
-    ).resolution
-
-    baseline_case = captured.cases[0].model_copy(
-        update={"target_resolution": baseline_resolution.id, "metrics": [captured.cases[0].metrics[0].model_copy(update={"passed": False})]}
-    )
-    candidate_case = captured.cases[0].model_copy(
-        update={"target_resolution": candidate_resolution.id}
-    )
-    baseline = captured.model_copy(
-        update={
-            "trace_id": "recorded-baseline",
-            "target_resolution": baseline_resolution.id,
-            "cases": [baseline_case],
-                "aggregates": [bridge.evaluation_aggregate([baseline_case])],
-        }
-    )
-    candidate = captured.model_copy(
-        update={
-            "trace_id": "recorded-candidate",
-            "target_resolution": candidate_resolution.id,
-            "cases": [candidate_case],
-                "aggregates": [bridge.evaluation_aggregate([candidate_case])],
-        }
-    )
-
-    comparison = memory_world.operator.compare_evaluations(baseline, candidate, metric="correctness")
-
-    assert comparison.changed_parameter.model_dump() == {
-        "path": "index",
-        "before": "default",
-        "after": "alternate",
-    }
-    assert [case.model_dump() for case in comparison.cases] == [
-        {
-            "golden_id": baseline_case.golden_id,
-            "before": False,
-            "after": True,
-            "movement": "improved",
-            "metric": "correctness",
-        }
-    ]
-
-    confounded_case = candidate_case.model_copy(
-        update={"target_resolution": confounded_resolution.id}
-    )
-    confounded = candidate.model_copy(
-        update={
-            "target_resolution": confounded_resolution.id,
-            "cases": [confounded_case],
-        }
-    )
-    with pytest.raises(ComparisonRefusal) as refusal:
-        memory_world.operator.compare_evaluations(baseline, confounded, metric="correctness")
-    assert [change.model_dump() for change in refusal.value.changes] == [
-        {"path": "index", "before": "default", "after": "alternate"},
-        {"path": "use_citations", "before": False, "after": True},
-    ]
-
-    different_test_set = candidate.model_copy(
-        update={"test_set_version": "sp://manifest/" + "a" * 64}
-    )
-    with pytest.raises(EvaluationDependencyError, match="test-set version pins differ"):
-        memory_world.operator.compare_evaluations(baseline, different_test_set, metric="correctness")
-
-    different_judge = candidate.model_copy(
-        update={"judge_resolution": "sp://manifest/" + "b" * 64}
-    )
-    with pytest.raises(EvaluationDependencyError, match="judge resolution pins differ"):
-        memory_world.operator.compare_evaluations(baseline, different_judge, metric="correctness")
 
 
 def test_slice5_recorded_release_evidence_matches_answer_exactly(

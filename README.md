@@ -22,20 +22,20 @@ Superposition is in beta. Install it from PyPI with `uv`:
 
 ```bash
 uv init --python 3.13 support-desk && cd support-desk
-uv add "superposition-py[engine,phoenix]>=0.1.0b1"
+uv add "superposition-py[engine]>=0.1.0b1"
 ```
 
 Or with `pip`, in a virtual environment on Python 3.11 or later:
 
 ```bash
-pip install "superposition-py[engine,phoenix]>=0.1.0b1"
+pip install "superposition-py[engine]>=0.1.0b1"
 ```
 
 Keep the `>=0.1.0b1`: it lets the installer pick a beta of Superposition without
 allowing prereleases of everything else.
 
-The quickstart needs both extras: `engine` configures and runs the space, and
-`phoenix` brings `sp.local`.
+The quickstart needs one extra: `engine` configures and runs the space. The
+sandbox itself, `sp.local.sandbox`, is in the core.
 
 Save this as `quickstart.py` and run it with `uv run python quickstart.py`, or
 `python quickstart.py` if you used `pip`. It needs no API key and no running
@@ -95,7 +95,7 @@ else is an extra:
 | Extra | Adds |
 | --- | --- |
 | `engine` | Configure, explore and replay [Hypster](https://github.com/gilad-rubin/hypster) spaces on [Hypergraph](https://github.com/gilad-rubin/hypergraph) |
-| `phoenix` | Traces in Arize Phoenix, and `sp.local` with its in-process worlds (`sp.local.sandbox`) |
+| `phoenix` | Traces in Arize Phoenix (`sp.PhoenixBridge`), and `sp.local`'s in-memory trace bridges |
 | `s3` | [Records in any S3-compatible bucket](https://github.com/gilad-rubin/superposition/blob/main/docs/s3-records.md) that honors `If-None-Match` |
 
 ## Two doors to the Gate
@@ -136,6 +136,8 @@ These run from a checkout: see [Development](https://github.com/gilad-rubin/supe
   `uv run python studio/dev/seed.py`, and open
   <http://127.0.0.1:8787/gate/dev-login>.
 - [`CONTEXT.md`](https://github.com/gilad-rubin/superposition/blob/main/CONTEXT.md): the vocabulary, one definition per term.
+- [`docs/decisions.md`](https://github.com/gilad-rubin/superposition/blob/main/docs/decisions.md): what was cut from the public API,
+  and what to use instead.
 
 ### The full walkthrough
 

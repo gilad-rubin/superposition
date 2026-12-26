@@ -16,6 +16,7 @@ import httpx
 
 from projects.handbook_demo import (
     HandbookSession,
+    content_with_case,
     handbook_agent_space,
     handbook_judge_space,
     load_serving_profile,
@@ -25,7 +26,7 @@ from projects.handbook_demo import (
 )
 import sp
 from scripts.handbook_demo_loop import upload as run_upload
-from sp import ApprovalRequired, Manifest, PhoenixBridge, init_gate
+from sp import Manifest, PhoenixBridge, init_gate
 from tests.test_slice4 import BoundaryModelProvider
 
 
@@ -198,24 +199,21 @@ def _capture(
     )
     if not isinstance(empty_test_set, Manifest):
         raise RuntimeError("human recording setup did not create the regression set")
-    try:
-        agent.propose_golden(
-            instance="handbook-goldens",
-            source_trace_id=answer.trace_id,
+    test_set = agent.instances.select("test-set/handbook-goldens")
+    proposal = test_set.propose(
+        content=content_with_case(
+            test_set.content(),
+            bridge.answer_trace(answer.trace_id),
             expected_answer=EXPECTED_ANSWER,
-            reason="retain the deterministic recording case",
-        )
-    except ApprovalRequired as parked:
-        proposal = operator.decision(parked.decision.id)
-    else:
-        raise RuntimeError("Golden proposal did not return an AARP park envelope")
-    admitted = expert.instances.select("test-set/handbook-goldens").decide(
-        proposal.id,
-        option="approve",
-        reason="admit the deterministic recording case",
+            proposing_actor=agent.me.actor.id,
+        ),
+        reason="retain the deterministic recording case",
     )
-    if not isinstance(admitted, Manifest):
-        raise RuntimeError("recording golden admission did not create a manifest")
+    published = expert.instances.select("test-set/handbook-goldens").decide(
+        proposal.id,
+        option="publish",
+        reason="publish the deterministic recording case",
+    )
 
     judge = operator.runnables.register(
         "handbook-judge", space=handbook_judge_space, scope=sp.ROOT
@@ -226,7 +224,7 @@ def _capture(
             "use_citations": False,
             "retrieval_limit": 1,
         },
-        test_set_version=admitted.id,
+        test_set_version=published.id,
         judge=judge,
         judge_values={"mode": "exact"},
         profile="demo-workspace",

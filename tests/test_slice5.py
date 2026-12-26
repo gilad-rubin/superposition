@@ -38,8 +38,8 @@ from sp.local import raw_api_key, session_credential
 from tests.test_slice4 import (
     BoundaryModelProvider,
     World,
-    _admit_one_golden,
-    _park_golden,
+    _publish_one_case,
+    propose_case,
     _prepare_handbook_world,
     _free_port,
     golden_handbook_world,
@@ -415,7 +415,7 @@ def _mint_release_resolution(
 
 
 def _evaluated_release(world: World):
-    _source, runnable, _empty, test_set = _admit_one_golden(world)
+    _source, runnable, _empty, test_set = _publish_one_case(world)
     judge = world.operator.runnables.register(
         "handbook-judge", space=handbook_judge_space, scope=sp.ROOT
     )
@@ -1215,10 +1215,9 @@ def test_k4_restart_authority_reapply_wrong_act_and_stale_refuse_before_mutation
         with pytest.raises(Conflict, match="already resolved"):
             operator.decide(initial.id, option="set-live", reason="attempt reapply")
 
-        golden = _park_golden(
+        golden = propose_case(
             agent,
-            operator,
-            instance="handbook-goldens",
+            world.bridge,
             source_trace_id=evaluation_a.cases[0].answer_trace_id,
             expected_answer="A wrong-act decision must not ship.",
             reason="create a retained non-live decision",

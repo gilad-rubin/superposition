@@ -7,6 +7,7 @@ import pytest
 from projects.handbook_demo import demo_qa_space
 from sp import Conflict, Manifest, RecordFilter
 
+from tests.historical import record_tag_move, record_track_edge
 from tests.test_scopes_and_tags import ROOT, ScopedWorld, scoped_world
 
 __all__ = ["scoped_world"]
@@ -86,13 +87,9 @@ def test_v10_refused_instantiation_leaves_no_partial_variant(
         overrides={"top_k": 3},
         reason="workspace instruction",
     )
-    maya.tags.move(
-        "layer/beacon-config@v1", "stable", reason="bless it"
-    )
-    maya.edges.track(
-        scope=ops.id,
-        target="layer/beacon-config@stable",
-        reason="the Ops team tracks the workspace instruction",
+    record_tag_move(scoped_world.data_dir, "layer/beacon-config@v1", "stable")
+    record_track_edge(
+        scoped_world.data_dir, scope=ops.id, address="layer/beacon-config@stable"
     )
     kb = maya.instances.create(
         kind="knowledge-base",
@@ -129,7 +126,7 @@ def test_v10_template_captures_structure_edges_and_seeds_never_content(
         overrides={"top_k": 3},
         reason="the shared base",
     )
-    maya.tags.move("layer/base-config@v1", "prod", reason="bless it")
+    record_tag_move(scoped_world.data_dir, "layer/base-config@v1", "prod")
     beacon = maya.scopes.create(
         parent=ROOT, path="beacon", reason="onboard Beacon"
     )
@@ -141,10 +138,8 @@ def test_v10_template_captures_structure_edges_and_seeds_never_content(
         overrides={"word_minimum_score": 0},
         reason="workspace instruction",
     )
-    maya.edges.track(
-        scope=beacon.id,
-        target="layer/base-config@prod",
-        reason="shared config tracks the base",
+    record_track_edge(
+        scoped_world.data_dir, scope=beacon.id, address="layer/base-config@prod"
     )
     # An in-subtree pin: the Ops pins the workspace layer's exact version.
     maya.edges.pin(

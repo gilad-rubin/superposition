@@ -9,6 +9,9 @@ authority, connected surfaces (see README for the full framing).
   Layer, Track/Pin/Seed, Kind Manifest, Judge-as-contract, …).
 - ADR, PRD and `U`/`T`/`K` numbers in code comments are ids of design records
   kept outside this repository. The comment itself states what holds.
+- `docs/decisions.md` records what was cut from the public API and why. Read it
+  before you add an endpoint: gold sets, rubrics and labels are ordinary gated
+  documents, and evaluation results belong to the product.
 
 ## Commands
 

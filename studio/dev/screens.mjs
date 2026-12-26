@@ -185,19 +185,6 @@ async function main() {
     await shootFrame(page, "dataset-detail.png");
   }
 
-  // experiments + the compare grid (U14)
-  await page.goto(`${BASE}/experiments`);
-  await page.waitForLoadState("networkidle");
-  await shootFrame(page, "experiments.png");
-  const compareLink = page.getByRole("link", { name: /compare vs/ }).first();
-  if (await compareLink.count()) {
-    await compareLink.click();
-    await page.waitForLoadState("networkidle");
-    await page.locator("text=changed parameter").waitFor();
-    await page.waitForTimeout(300);
-    await shootFrame(page, "compare.png");
-  }
-
   await browser.close();
   console.log(`shots in ${OUT}`);
 }

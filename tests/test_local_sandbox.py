@@ -134,3 +134,69 @@ def test_a_sandbox_that_cannot_open_leaves_no_folder(temp: Path) -> None:
     with pytest.raises(RuntimeError, match="own bug"):
         sp.local.sandbox(operator="maya", app_factory=broken)
     assert list(temp.iterdir()) == []
+
+
+WITHOUT_THE_PHOENIX_EXTRA = """
+import sys
+
+ABSENT = ("phoenix", "agents", "opentelemetry.sdk", "opentelemetry.exporter")
+
+
+class Absent:
+    def find_spec(self, name, path=None, target=None):
+        if any(name == root or name.startswith(root + ".") for root in ABSENT):
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+
+
+sys.meta_path.insert(0, Absent())
+
+import sp
+import sp.local
+
+for name in (
+    "InProcessGate",
+    "InProcessGateServer",
+    "bearer_header",
+    "mutating_headers",
+    "copy_world",
+    "checkpoint_world",
+):
+    assert callable(getattr(sp.local, name)), name
+
+with sp.local.sandbox(operator="maya") as world:
+    session = world.login()
+    session.instances.create(
+        kind="test-set",
+        name="goldens",
+        content={"items": []},
+        scope=sp.ROOT,
+        reason="work in a sandbox without the phoenix extra",
+    )
+    assert session.instances.select("test-set/goldens").content() == {"items": []}
+
+for owner, name in (
+    (sp, "PhoenixBridge"),
+    (sp.local, "InMemoryBridge"),
+    (sp.local, "RecordedBridge"),
+):
+    try:
+        getattr(owner, name)
+    except RuntimeError as error:
+        assert "superposition-py[phoenix]" in str(error), error
+    else:
+        raise AssertionError(f"{name} loaded without the phoenix extra")
+assert not hasattr(sp.local, "NoSuchBridge")
+print("ok")
+"""
+
+
+def test_the_sandbox_needs_no_phoenix_extra_and_the_bridges_name_it() -> None:
+    finished = subprocess.run(
+        [sys.executable, "-c", WITHOUT_THE_PHOENIX_EXTRA],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert finished.returncode == 0, finished.stderr
+    assert finished.stdout.strip() == "ok"

@@ -103,7 +103,7 @@ volume — engine state, never sp's.
 Runs stamp sp coordinates (pins, decision ids) INTO spans; sp stores no
 trace rows and no metrics (ADR 0010). The Bridge reads back by typed
 trace-filter queries; sp copies only when minting an authoritative artifact
-(an admitted golden, frozen evidence). Authority verbs never sit on a
+(a published golden, frozen evidence). Authority verbs never sit on a
 provider interface. "What did the agent do" is telemetry's question; "what
 became real and who authorized it" is sp's — keep the two joins separate
 and thin.

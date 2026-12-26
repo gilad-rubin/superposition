@@ -137,8 +137,6 @@ DEV_HOST_SEAMS = {
     ("POST", "/chat"),
     ("GET", "/explore"),
     ("GET", "/graphs"),
-    ("GET", "/evaluations"),
-    ("GET", "/evaluations/compare"),
 }
 
 SANCTIONED_SEAMS = CORE_GATE_SEAMS | DEV_HOST_SEAMS
@@ -290,7 +288,7 @@ def test_graph_view_iframe_is_sandboxed_and_one_implementation() -> None:
 
 def test_no_kind_knowledge_in_studio_source() -> None:
     # Kind names must never be spelled in the UI; kinds arrive as data. The
-    # WIRE grammar is allowed: decision acts (test-sets.admit-golden) and the
+    # WIRE grammar is allowed: decision acts (test-sets.retire-golden) and the
     # gate's own verb paths (/test-sets/{instance}/retire, the
     # /manifests/{id}/test-set read) are runbook vocabulary, not kind
     # knowledge — they never select behavior by a registered kind's name.

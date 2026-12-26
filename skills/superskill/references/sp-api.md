@@ -104,25 +104,25 @@ existing instance.
   by reference; `session.live(name) -> LiveDeployment` — a deployment name
   folds to exactly one release from applied decisions (ADR 0002).
 
-## Scopes, layers, edges, tags (ADR 0006)
+## Scopes, layers, edges (ADR 0006)
 
 - `session.scopes.list()/create(parent=, path=, reason=)/rename(...)/
   template(scope=, reason=)/instantiate(...)` — creating a scope is itself
   a gated act.
-- `session.layers.create(...)/set(...)/seed(...)/promote(...)` — sparse
-  per-scope overrides; promote moves an override up a layer.
-- `session.edges.track(...)/pin(...)/repoint(...)/list(scope=)` —
-  cross-layer references; a Track edge's upstream release parks an upgrade
-  suggestion at your scope.
-- `session.tags.move(...)` — tag transitions (`kind/name@tag`).
+- `session.layers.create(...)/set(...)/seed(...)` — sparse per-scope
+  overrides.
+- `session.edges.pin(...)/repoint(...)/list(scope=)` — cross-layer
+  references; an upstream release parks an upgrade suggestion at a Pin edge's
+  scope. A Track edge an older store holds still reads and folds; a new one is
+  refused, since nothing moves a tag any more.
 
 ## Judgment
 
-- `session.file_verdict(...)` / `session.verdicts(trace_id)` — one actor's
-  structured judgment of one subject under one rubric version.
-- `session.propose_golden(...)` / `session.test_set(manifest_id)` — cases
-  enter test sets only through a decision ("case" is the surface word;
-  records say golden).
-- `session.compare_evaluations(...)` / `session.group_evaluations(...)`.
+- Gold sets, rubrics and labels are ordinary gated documents. A `test-set`
+  holds its cases as the `items` of its content: publish the next version, or
+  `handle.propose(content=, reason=)` it for a person to decide ("case" is
+  the surface word; records say golden). `session.test_set(manifest_id)`
+  reads the cases, `handle.retire_case(golden_id, reason=)` drops one.
+- Evaluation results belong to the product. `session.group_evaluations(...)`
+  groups the ones it hands in by effective configuration.
 - `session.query(filter)` — the generic typed read seam (record filters).
-- `session.impact(scope)` — impact-scoped reporting.
