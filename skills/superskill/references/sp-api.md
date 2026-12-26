@@ -111,10 +111,10 @@ existing instance.
   a gated act.
 - `session.layers.create(...)/set(...)/seed(...)` — sparse per-scope
   overrides.
-- `session.edges.track(...)/pin(...)/repoint(...)/list(scope=)` —
-  cross-layer references; an upstream release parks an upgrade suggestion
-  at a Pin edge's scope. Track follows a tag (`kind/name@tag`) an older store
-  already holds; nothing moves tags any more, so pin in a new one.
+- `session.edges.pin(...)/repoint(...)/list(scope=)` — cross-layer
+  references; an upstream release parks an upgrade suggestion at a Pin edge's
+  scope. A Track edge an older store holds still reads and folds; a new one is
+  refused, since nothing moves a tag any more.
 
 ## Judgment
 

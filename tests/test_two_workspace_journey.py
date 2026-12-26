@@ -33,7 +33,7 @@ from sp import AuthorizationRefused, Manifest, init_gate
 from sp.records import Grant
 from sp.local import InMemoryBridge, InProcessGate, InProcessGateServer
 
-from tests.historical import record_tag_move
+from tests.historical import record_tag_move, record_track_edge
 
 ROOT = "sp://scope/root"
 
@@ -170,10 +170,8 @@ def test_v11_two_workspace_journey(journey_world: JourneyWorld) -> None:
         reason="the Ops routing layer",
     )
     assert ops_v1.version == 1
-    maya.edges.track(
-        scope=beacon.id,
-        target="layer/base-config@prod",
-        reason="shared config tracks the base",
+    record_track_edge(
+        journey_world.data_dir, scope=beacon.id, address="layer/base-config@prod"
     )
 
     beacon_kb = maya.instances.create(
@@ -466,7 +464,7 @@ def test_v11_two_workspace_journey(journey_world: JourneyWorld) -> None:
     assert registry["atlas-intake"] != registry["runbook-ingest"]
 
     # ------------------------------------------------------------------
-    # Story 6 — an ephemeral playground resolution cannot be tracked:
+    # Story 6 — an ephemeral playground resolution cannot be pinned:
     # no name → no edge; the refusal names the rule.
     # ------------------------------------------------------------------
     playground = rivka_routing.configure(
@@ -474,8 +472,8 @@ def test_v11_two_workspace_journey(journey_world: JourneyWorld) -> None:
     ).resolution
     assert playground.id.startswith("sp://manifest/")
     with pytest.raises(AuthorizationRefused, match="no name → no edge"):
-        rivka.edges.track(
+        rivka.edges.pin(
             scope=atlas.id,
             target=playground.id,
-            reason="a playground resolution cannot be tracked",
+            reason="a playground resolution cannot be pinned",
         )

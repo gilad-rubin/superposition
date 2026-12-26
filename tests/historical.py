@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from sp.address import format_address
+from sp.address import format_address, parse_address
 from sp.records import utc_now
 from sp.store import GateStore
 
@@ -98,3 +98,29 @@ def record_tag_move(data_dir: Path, address: str, tag: str) -> str:
         scope=selection.instance.scope_id,
         resolution="move",
     )
+
+
+def record_track_edge(data_dir: Path, *, scope: str, address: str) -> str:
+    """Write one track edge as raw SQL: ``scope`` follows the tag ``address`` names."""
+    with GateStore(data_dir) as store:
+        instance = store.select_instance(address).instance
+    edge_id = format_address("edge", uuid4().hex)
+    with closing(sqlite3.connect(data_dir / "gate.db")) as connection:
+        (actor,) = connection.execute(
+            "SELECT id FROM actors WHERE role='operator' ORDER BY seq LIMIT 1"
+        ).fetchone()
+        connection.execute(
+            "INSERT INTO edges (id, scope_id, target_kind, target_name, mode, "
+            "selector, created_by, created_at) VALUES (?, ?, ?, ?, 'track', ?, ?, ?)",
+            (
+                edge_id,
+                scope,
+                instance.kind,
+                instance.name,
+                parse_address(address).selector,
+                actor,
+                utc_now(),
+            ),
+        )
+        connection.commit()
+    return edge_id

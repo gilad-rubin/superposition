@@ -135,9 +135,9 @@ ROOT = "sp://scope/root"
 class NothingLive:
     """The pinned absence — say ``expected_current=sp.NOTHING_LIVE``.
 
-    Pins a deployment proposal to "no release has ever gone live for this
-    name": the first-activation seed applies only on a virgin deployment
-    and refuses ``sp.StaleSubject`` (``pinned=None``) when one is live.
+    Pins a deployment proposal to "nothing is live now" for this name, which
+    holds before the first release and after one is taken off. It refuses
+    ``sp.StaleSubject`` (``pinned=None``) when a release is live.
     Leaving ``expected_current`` out stays "unbound" — absence cannot be
     asserted by omission (ADR 0014, 2026-08-17). An explicit ``None`` says
     neither and refuses ``TypeError`` (2026-12-26, narrowing ADR 0014).
@@ -992,8 +992,8 @@ class Session:
         pinned ``expected_current=NOTHING_LIVE`` brings a Release back.
 
         ``expected_current=NOTHING_LIVE`` pins absence instead: the proposal
-        applies only while nothing has ever gone live for ``name`` and
-        refuses ``sp.StaleSubject`` otherwise (ADR 0014).
+        applies only if nothing is live now for ``name`` and refuses
+        ``sp.StaleSubject`` otherwise (ADR 0014).
 
         ``expected_current`` left out proposes from whatever is live now. An
         explicit ``None`` refuses ``TypeError`` before any request
@@ -1475,7 +1475,7 @@ class Layers:
 class Edges:
     """Authenticated collection for cross-layer references and their modes.
 
-    Track and Pin are CREATE-ONLY verbs (P9): an existing edge refuses
+    Pin is a CREATE-ONLY verb (P9): an existing edge refuses
     toward ``repoint()``, the one mode/selector-change path — its own
     transition record preserving the original edge's authorship.
 
@@ -1486,27 +1486,6 @@ class Edges:
     def __init__(self, session: Session, *, scope: str | None = None) -> None:
         self.session = session
         self._scope = scope
-
-    def track(
-        self,
-        *,
-        target: str
-        | Instance
-        | InstanceVersion
-        | InstanceRef
-        | VersionRef
-        | InstanceHandle,
-        reason: str,
-        scope: ScopeLike | None = None,
-    ) -> Edge:
-        """Create a track edge: the reference follows a named tag."""
-        return self._create(
-            target=target,
-            mode="track",
-            reason=reason,
-            scope=scope,
-            verb="edges.track",
-        )
 
     def pin(
         self,
@@ -1521,28 +1500,6 @@ class Edges:
         scope: ScopeLike | None = None,
     ) -> Edge:
         """Create a pin edge: the reference freezes an exact version (@vN)."""
-        return self._create(
-            target=target,
-            mode="pin",
-            reason=reason,
-            scope=scope,
-            verb="edges.pin",
-        )
-
-    def _create(
-        self,
-        *,
-        target: str
-        | Instance
-        | InstanceVersion
-        | InstanceRef
-        | VersionRef
-        | InstanceHandle,
-        mode: Literal["track", "pin"],
-        reason: str,
-        scope: ScopeLike | None,
-        verb: str,
-    ) -> Edge:
         return Edge.model_validate(
             self.session._request(
                 "POST",
@@ -1550,11 +1507,11 @@ class Edges:
                 json={
                     "scope": _bind_scope(
                         self._scope,
-                        _optional_scope(scope, verb),
-                        verb=verb,
+                        _optional_scope(scope, "edges.pin"),
+                        verb="edges.pin",
                     ),
-                    "target": _record_address(target, parameter=f"{verb} target="),
-                    "mode": mode,
+                    "target": _record_address(target, parameter="edges.pin target="),
+                    "mode": "pin",
                     "reason": reason,
                 },
             )

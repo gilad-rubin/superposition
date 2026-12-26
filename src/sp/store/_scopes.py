@@ -801,34 +801,30 @@ class _Scopes:
     def create_edge(
         self, acting: Actor, *, scope: str, target: str, mode: str, reason: str
     ) -> Edge:
-        """Reference an upstream registered instance with an explicit mode.
+        """Pin an upstream registered instance's exact version.
 
         CREATE-ONLY (P9): an existing edge from this scope to this target
         refuses loudly, whatever its mode — re-choosing the mode or the
         selector is ``repoint_edge``, its own transition record. Only
         registered things participate: an ephemeral resolution has no
-        name, so no edge can point at it.
+        name, so no edge can point at it. A new track edge is refused: it
+        follows a tag, and nothing moves a tag any more.
         """
         scope = self.get_scope(scope).id
-        if mode not in {"track", "pin"}:
-            raise ValueError(f"edge mode must be 'track' or 'pin': {mode!r}")
+        if mode == "track":
+            raise ValueError(
+                "a track edge follows a tag, and nothing moves a tag any more; "
+                "create a pin edge to an exact version (kind/name@vN) instead"
+            )
+        if mode != "pin":
+            raise ValueError(f"edge mode must be 'pin': {mode!r}")
         parsed = self._parse_edge_target(target)
-        if mode == "pin":
-            if not parsed.is_version:
-                raise ValueError(
-                    f"a pin edge references an exact version (@vN): {target!r}"
-                )
-            selection = self.select_instance(target)
-            resolved_selector = selection.version.id
-        else:
-            if parsed.is_version:
-                raise ValueError(
-                    f"a track edge references a tag, not a version: {target!r}"
-                )
-            # The tag must already resolve — a track edge to an unset tag
-            # would make every fold refuse later, so refuse loudly now.
-            selection = self.select_instance(target)
-            resolved_selector = parsed.selector
+        if not parsed.is_version:
+            raise ValueError(
+                f"a pin edge references an exact version (@vN): {target!r}"
+            )
+        selection = self.select_instance(target)
+        resolved_selector = selection.version.id
         # An alias is a second name for ONE instance; the edge records the
         # canonical one, so one target is one edge however it was addressed.
         target_name = selection.instance.name
@@ -946,7 +942,7 @@ class _Scopes:
             if row is None:
                 raise ValueError(
                     f"no edge from scope {scope!r} to {parsed.base!r} exists to "
-                    "repoint; create one with edges.track or edges.pin"
+                    "repoint; create one with edges.pin"
                 )
             existing = self._edge(row)
             pending_upgrade = connection.execute(

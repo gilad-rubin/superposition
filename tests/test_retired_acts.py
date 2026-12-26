@@ -23,7 +23,12 @@ from sp.records import (
 )
 from sp.store import GateStore, _actors, _base, _core, _instances
 
-from tests.historical import ROOT, insert_decision, record_tag_move
+from tests.historical import (
+    ROOT,
+    insert_decision,
+    record_tag_move,
+    record_track_edge,
+)
 from tests.test_scopes_and_tags import ScopedWorld, scoped_world
 
 __all__ = ["scoped_world"]
@@ -75,6 +80,7 @@ def test_the_client_names_no_retired_call(scoped_world: ScopedWorld) -> None:
             ),
         ),
         (maya.layers, ("promote",)),
+        (maya.edges, ("track",)),
         (
             sp,
             (
@@ -234,6 +240,9 @@ def test_a_store_with_every_retired_act_opens_reads_and_closes_its_work(
                 resolution="file",
             ),
         }
+        track_edge = record_track_edge(
+            data_dir, scope=desk.id, address="layer/base-config@prod"
+        )
         parked_promotion = insert_decision(
             data_dir,
             act="layers.promote",
@@ -265,6 +274,15 @@ def test_a_store_with_every_retired_act_opens_reads_and_closes_its_work(
             assert maya.decision(decision_id).act == act
             assert decision_id in {item.id for item in maya.decisions.list(act=act)}
         assert maya.instances.select("layer/base-config@prod").pin == upper.id
+        assert [
+            (edge.id, edge.mode, edge.selector) for edge in maya.edges.list(desk.id)
+        ] == [(track_edge, "track", "prod")]
+        drafted = maya.runnable("demo-qa", space=demo_qa_space).configure(scope=desk.id)
+        assert upper.id in {
+            edge.target
+            for edge in drafted.resolution.provenance
+            if edge.relation == "folded-layer"
+        }
         assert maya.verify_chain().valid
         assert {spec.name for spec in RETIRED_SPECS} <= {
             grant.act for grant in maya.permissions(maya.me.actor.id)
