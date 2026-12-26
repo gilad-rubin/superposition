@@ -14,14 +14,20 @@ is monkeypatched to explode while the in-process world is built.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import sys
+import threading
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
+from fastapi import FastAPI, Request
 
 import sp
-from sp.gate import init_gate
+from sp.gate import create_app as create_core_app, init_gate
 from sp.local import InProcessGateServer
 from sp.records import KindManifest, RecordFilter
 
@@ -199,3 +205,86 @@ def test_sp_open_defaults_to_the_core_gate_app_and_closes_quiescent(
     # Nothing in this process still holds the database: it checkpoints out of
     # WAL, which is impossible while any connection is open.
     sp.local.checkpoint_world(data_dir)
+
+
+# Class: ``sp.open`` breaks or warns whenever the web framework changes its test client, because the door every
+# in-process world is served through was that test client.
+
+
+def test_the_in_process_door_needs_no_test_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for module in ("starlette.testclient", "fastapi.testclient"):
+        monkeypatch.setitem(sys.modules, module, None)  # importing it raises, as a release without it would
+    bootstrap = init_gate(tmp_path / "gate", operator="maya")
+    with sp.open(tmp_path / "gate") as world:
+        assert world.login(bootstrap.credential).me.name == "maya"
+    with sp.local.sandbox(operator="maya") as world:
+        assert world.login().me.name == "maya"
+
+
+_ASKED_BY: ContextVar[str] = ContextVar("asked_by", default="nobody")
+
+
+def test_the_in_process_door_serves_a_host_app_as_a_server_would(tmp_path: Path) -> None:
+    """Its startup and shutdown run and share their state; its own bug is a 500, never an exception in the caller;
+    the caller's context (a trace, a command) reaches the route."""
+    seen: list[str] = []
+
+    @asynccontextmanager
+    async def life(_app: FastAPI) -> AsyncIterator[dict[str, str]]:
+        seen.append("up")
+        yield {"model": "warm"}
+        seen.append("down")
+
+    def hosted(where: Any) -> FastAPI:
+        host = FastAPI(lifespan=life)
+
+        @host.get("/host/state")
+        def state(request: Request) -> dict[str, str]:
+            return {"model": request.state.model, "asked_by": _ASKED_BY.get()}
+
+        @host.get("/host/breaks")
+        def breaks() -> None:
+            raise RuntimeError("the host's own bug")
+
+        host.mount("/", create_core_app(where))
+        return host
+
+    bootstrap = init_gate(tmp_path, operator="maya")
+    _ASKED_BY.set("maya")
+    with sp.open(tmp_path, app_factory=hosted) as world:
+        assert seen == ["up"]
+        assert world._client.get("/host/state").json() == {"model": "warm", "asked_by": "maya"}
+        assert world._client.get("/host/breaks").status_code == 500
+        assert world.login(bootstrap.credential).me.name == "maya"
+    assert seen == ["up", "down"]
+
+
+def test_the_in_process_door_serves_an_app_that_has_no_lifespan(tmp_path: Path) -> None:
+    def bare(where: Any) -> Any:
+        gate = create_core_app(where)
+
+        async def app(scope: Any, receive: Any, send: Any) -> None:
+            assert scope["type"] == "http"
+            await gate(scope, receive, send)
+
+        return app
+
+    bootstrap = init_gate(tmp_path, operator="maya")
+    with sp.open(tmp_path, app_factory=bare) as world:
+        assert world.login(bootstrap.credential).me.name == "maya"
+
+
+def test_an_app_whose_startup_fails_opens_no_world_and_leaves_no_thread(tmp_path: Path) -> None:
+    @asynccontextmanager
+    async def life(_app: FastAPI) -> AsyncIterator[None]:
+        raise RuntimeError("no model")
+        yield
+
+    def hosted(_where: Any) -> FastAPI:
+        return FastAPI(lifespan=life)
+
+    init_gate(tmp_path, operator="maya")
+    before = set(threading.enumerate())
+    with pytest.raises(RuntimeError, match="no model"):
+        sp.open(tmp_path, app_factory=hosted)
+    assert set(threading.enumerate()) <= before

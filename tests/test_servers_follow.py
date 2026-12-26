@@ -4,25 +4,31 @@ A reading follows the log: one refresh takes in what another process wrote, as o
 after its position. Two writers from one position: the conditional create picks one, the other is moved and loses
 nothing. A put whose answer was lost is read back, never written twice. A command id makes a retry, even from a
 restarted process or another server, answer what the first try did and act once. A Save from an old form on a server
-that was behind gets the conflict against the version the person edited.
+that was behind gets the conflict against the version the person edited. A gate follows by itself too: who is calling
+is read from records at most ``max_staleness`` seconds old.
 """
 
 from __future__ import annotations
 
+import asyncio
+import math
 import sqlite3
 import threading
+import time
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import closing
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import boto3
 import pytest
-from botocore.exceptions import ReadTimeoutError
+from botocore.exceptions import EndpointConnectionError, ReadTimeoutError
 from moto import mock_aws
 from test_reading import NAME, _approve, _make_live, _reads
 
 import sp
+from sp.gate import login_url
 from sp.records import RecordFilter
 from sp.store import GateStore, _s3
 
@@ -77,9 +83,12 @@ def client() -> Iterator[Any]:
         yield s3
 
 
-def _records(client: Any) -> sp.S3Records:
-    """One server's view of the bucket: nothing local, everything read from S3."""
-    return sp.S3Records(bucket=BUCKET, prefix=PREFIX, client=client)
+def _records(client: Any, *, max_staleness: float = math.inf) -> sp.S3Records:
+    """One server's view of the bucket: nothing local, everything read from S3. It follows only when told, unless
+    ``max_staleness`` says otherwise."""
+    records = sp.S3Records(bucket=BUCKET, prefix=PREFIX, client=client)
+    records.max_staleness = max_staleness
+    return records
 
 
 def _scope_paths(world: sp.World, key: sp.Credential) -> list[str]:
@@ -189,8 +198,8 @@ def test_a_writing_servers_query_answers_from_one_position_while_it_follows(
     operator.register_kind(sp.KindManifest(kind="instructions", family="document-payload"))
     operator.instances.create(kind="instructions", name="first", content={"text": "1"}, scope=sp.ROOT, reason="one")
     preprod.refresh()
-    operator.instances.create(kind="instructions", name="second", content={"text": "2"}, scope=sp.ROOT, reason="two")
     store = GateStore(preprod._records)  # the pre-prod server's own index, as its gate queries it
+    operator.instances.create(kind="instructions", name="second", content={"text": "2"}, scope=sp.ROOT, reason="two")
     count = GateStore._plane_count
     following: list[threading.Thread] = []
 
@@ -256,6 +265,127 @@ def test_a_folder_reading_refreshes_by_copying_the_world_again(tmp_path: Any) ->
     assert reading.refresh() is None and reading.position is None
     assert "later" not in before and "later" in _segments(reading)
     reading.close()
+
+
+# -- a gate follows by itself -----------------------------------------------------------------------------------------
+# Class: a gate answers by authority another server took back whenever nothing on its own path reads the log before it
+# decides who is calling.
+
+
+def test_a_key_revoked_on_one_server_is_refused_on_another_within_the_default_bound(client: Any) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    dev = sp.open(_records(client))
+    operator = dev.login(created.credential)
+    noa = operator.actors.add(name="noa", kind="human", grants=[], reason="a member")
+    preprod = sp.open(sp.S3Records(bucket=BUCKET, prefix=PREFIX, client=client))
+    signed_in = preprod.login(noa.credential)
+    operator.revoke_actor(noa.actor.id, reason="noa left")
+    time.sleep(1.1)
+    with pytest.raises(sp.AuthenticationError):
+        signed_in.scopes.list()
+    with pytest.raises(sp.AuthenticationError):
+        preprod.login(noa.credential)
+    dev.close()
+    preprod.close()
+
+
+def test_what_one_server_gives_or_takes_back_another_answers_by_on_every_channel(client: Any) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    dev, preprod = sp.open(_records(client)), sp.open(_records(client, max_staleness=0))
+    operator = dev.login(created.credential)
+    desk = operator.scopes.create(parent=sp.ROOT, path="desk", reason="a desk")
+    grant = sp.Grant(act="scopes.create", scope_id=desk.id, effect="perform")
+    noa = operator.actors.add(name="noa", kind="human", grants=[grant], reason="a member")
+
+    signed_in = preprod.login(noa.credential)
+    assert signed_in.may("scopes.create", scope=desk) == "perform"
+    operator.revoke_grant(noa.actor.id, grant, reason="noa moved desks")
+    assert signed_in.may("scopes.create", scope=desk) is None
+
+    renewed = operator.actors.renew_key(noa.actor.id, reason="noa lost it")
+    with pytest.raises(sp.AuthenticationError):
+        signed_in.my_grants()
+    again = preprod.login(renewed.credential)
+
+    link = parse_qs(urlsplit(login_url(preprod._records, actor="noa")).query)["token"][0]
+    browser = preprod._client
+    assert browser.get("/session/login", params={"token": link}).status_code == 303
+    assert browser.get("/session/me").json()["channel"] == "session"
+
+    operator.revoke_actor(noa.actor.id, reason="noa left")
+    assert browser.get("/session/me").status_code == 403
+    with pytest.raises(sp.AuthenticationError):
+        again.scopes.create(parent=desk, path="late", reason="a write meets the same door")
+    dev.close()
+    preprod.close()
+
+
+def test_a_gate_reads_the_log_once_a_bound_and_never_more(client: Any) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    for bound, asked, reads in ((60.0, 20, 0), (0.0, 5, 5)):
+        counted = _Counted(client)
+        with sp.open(_records(counted, max_staleness=bound)) as world:
+            session = world.login(created.credential)
+            counted.calls.clear()
+            for _ in range(asked):
+                session.scopes.list()
+            assert counted.calls == Counter({"get_object": reads} if reads else {}), (bound, counted.calls)
+
+
+class _Unreachable(_Counted):
+    """S3, until it is ``down``."""
+
+    down = False
+
+    def get_object(self, **kwargs: Any) -> Any:
+        if self.down:
+            raise EndpointConnectionError(endpoint_url="https://s3")
+        return self._client.get_object(**kwargs)
+
+
+def test_a_gate_that_cannot_read_the_log_refuses_rather_than_trust_an_old_key(client: Any) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    bucket = _Unreachable(client)
+    with sp.open(_records(bucket, max_staleness=0)) as world:
+        session = world.login(created.credential)
+        bucket.down = True
+        with pytest.raises(sp.SpError, match="500"):
+            session.scopes.list()
+        bucket.down = False
+        assert session.scopes.list()
+
+
+def test_looking_up_who_is_calling_never_holds_the_event_loop(client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lookup may read S3 now, and on the loop it would stop every other request while it does."""
+    created = sp.init_gate(_records(client), operator="avery")
+    on_the_loop: list[bool] = []
+    lookup = GateStore.actor_for_token
+
+    def watched(self: GateStore, token: str) -> Any:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            on_the_loop.append(False)
+        else:
+            on_the_loop.append(True)
+        return lookup(self, token)
+
+    monkeypatch.setattr(GateStore, "actor_for_token", watched)
+    with sp.open(_records(client)) as world:
+        world.login(created.credential).scopes.create(parent=sp.ROOT, path="desk", reason="a read, then a write")
+    assert len(on_the_loop) >= 3 and not any(on_the_loop)
+
+
+def test_a_lookup_inside_a_store_verb_keeps_that_verbs_position(client: Any) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    with GateStore(_records(client, max_staleness=0)) as store, sp.open(_records(client)) as dev:
+        opened_at = store.records.position  # type: ignore[union-attr]
+        dev.login(created.credential).scopes.create(parent=sp.ROOT, path="later", reason="another server writes")
+        with store.borrow():
+            assert store.actor_for_id(created.actor.id) is not None
+            assert store.records.position == opened_at  # type: ignore[union-attr]
+        assert store.actor_for_id(created.actor.id) is not None
+        assert store.records.position == _logged(client) > opened_at  # type: ignore[union-attr]
 
 
 # -- writers --------------------------------------------------------------------------------------------------------

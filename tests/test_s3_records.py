@@ -2,21 +2,35 @@
 
 from __future__ import annotations
 
+import asyncio
+import gc
+import os
+import re
+import signal
 import sqlite3
-from collections.abc import Iterator
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import boto3
+import httpx
 import pytest
 from moto import mock_aws
 
 import sp
+import sp.gate
 from sp.records import RecordFilter
-from sp.store import _s3
+from sp.store import AlreadyInitializedError, GateStore, _s3
 
 BUCKET = "workspace"
 PREFIX = "preprod/superposition"
+URL = f"s3://{BUCKET}/{PREFIX}"
 
 
 @pytest.fixture
@@ -25,6 +39,23 @@ def client() -> Iterator[object]:
         s3 = boto3.client("s3", region_name="us-east-1")
         s3.create_bucket(Bucket=BUCKET)
         yield s3
+
+
+@pytest.fixture
+def by_url(client: object, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The bucket's world named by its URL, in a process that has opened none."""
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setattr(_s3, "_OPENED", {})
+    return URL
+
+
+@pytest.fixture
+def here(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An empty working directory, where a URL read as a relative folder would land."""
+    folder = tmp_path / "here"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    return folder
 
 
 def _records(client: object) -> sp.S3Records:
@@ -78,11 +109,12 @@ def test_a_decision_survives_a_restart_and_the_world_reads_back_whole(client: ob
     decided = expert.decide(parked, option="dismiss", reason="a duplicate of last week's")
     assert decided.status == "resolved"
     live = records.materialize() / "gate.db"
+    written = _dump(live)
     world.close()
 
     reopened = _records(client)
     assert reopened.materialize() != live.parent
-    assert _dump(reopened.materialize() / "gate.db") == _dump(live)
+    assert _dump(reopened.materialize() / "gate.db") == written
     with sp.open(reopened) as again:
         record = again.login(expert_key).decision(parked.id)
     assert record.status == "resolved"
@@ -115,7 +147,7 @@ def test_the_log_folds_into_a_snapshot_an_open_starts_from(client: object, monke
     operator = world.login(key)
     for index in range(4):
         operator.scopes.create(parent=sp.ROOT, path=f"fold-{index}", reason="fill the log")
-    live = records.materialize() / "gate.db"
+    written = _dump(records.materialize() / "gate.db")
     world.close()
     snapshots = records._keys("snapshot")
     assert len(snapshots) > 1
@@ -123,7 +155,7 @@ def test_the_log_folds_into_a_snapshot_an_open_starts_from(client: object, monke
     reopened = _records(client)
     replayed = len(reopened._keys("log", after=_s3._seq_key(reopened.prefix, "log", newest, ".json")))
     assert replayed < 3
-    assert _dump(reopened.materialize() / "gate.db") == _dump(live)
+    assert _dump(reopened.materialize() / "gate.db") == written
 
 
 class _RepeatingLister:
@@ -171,15 +203,15 @@ def test_a_world_listed_with_a_key_twice_reads_back_whole(client: object) -> Non
     world, key, *_ = _expert_world(records)
     for index in range(3):
         world.login(key).scopes.create(parent=sp.ROOT, path=f"page-{index}", reason="fill the log past a page")
-    live = records.materialize() / "gate.db"
+    written = _dump(records.materialize() / "gate.db")
     world.close()
-    repeating = sp.S3Records(bucket=BUCKET, prefix=PREFIX, client=_RepeatingLister(client))
+    repeating =sp.S3Records(bucket=BUCKET, prefix=PREFIX, client=_RepeatingLister(client))
     pages = _RepeatingLister(client).get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=f"{PREFIX}/log/")
     listed = [item["Key"] for page in pages for item in page.get("Contents", [])]
     assert len(listed) > len(set(listed)), "the stand-in lists no key twice"
     assert repeating._keys("log") == records._keys("log") == sorted(set(listed))
     assert repeating.initialized()
-    assert _dump(repeating.materialize() / "gate.db") == _dump(live)
+    assert _dump(repeating.materialize() / "gate.db") == written
 
 
 class _NoSerialize(sqlite3.Connection):
@@ -237,13 +269,13 @@ def test_a_snapshot_folds_and_reopens_without_serialize(
     operator = world.login(key)
     for index in range(4):
         operator.scopes.create(parent=sp.ROOT, path=f"fold-{index}", reason="fill the log")
-    live = records.materialize() / "gate.db"
-    newest = records._keys("snapshot")[-1]
+    written = _dump(records.materialize() / "gate.db")
+    newest =records._keys("snapshot")[-1]
     image = records._get(newest)
     world.close()
     assert _s3._seq_of(newest) > 0
     assert [seq for seq, _ in _reopened_both_ways(image, tmp_path)] == [str(_s3._seq_of(newest))] * 2
-    assert _dump(_records(client).materialize() / "gate.db") == _dump(live)
+    assert _dump(_records(client).materialize() / "gate.db") == written
 
 
 def test_instance_content_reads_back_from_the_bucket(client: object) -> None:
@@ -284,3 +316,265 @@ def test_an_expert_with_one_label_can_act_on_its_decisions() -> None:
         assert [row.subject for row in mine.records] == ["item-refunds"]
         assert mine.count == 1
         assert [item.subject for item in expert.pending()] == ["item-refunds"]
+
+
+# -- an s3:// URL names the bucket, never a folder --------------------------------------------------------------------
+# Class: a world is kept in a local folder whenever its data directory is a URL that reaches the store as anything but
+# an untouched ``s3://`` string (argparse's ``type=Path``, a caller's own ``Path``, another spelling of the scheme).
+
+
+def _gate_command(monkeypatch: pytest.MonkeyPatch, *arguments: str) -> None:
+    monkeypatch.setattr(sys, "argv", ["sp.gate", *arguments])
+    sp.gate.main()
+
+
+def _get(app: Any, path: str, key: str) -> httpx.Response:
+    async def ask() -> httpx.Response:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gate") as caller:
+            return await caller.get(path, headers={"Authorization": f"Bearer {key}"})
+
+    return asyncio.run(ask())
+
+
+def test_the_gate_command_keeps_an_s3_world_in_the_bucket(
+    client: object, by_url: str, here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _gate_command(monkeypatch, "init", "--data-dir", by_url, "--operator", "avery")
+    printed = re.search(r"sp_ak_\S+", capsys.readouterr().out)
+    assert printed is not None
+    assert list(here.iterdir()) == []
+    with sp.open(_records(client)) as elsewhere:
+        assert elsewhere.login(sp.Credential(printed[0])).me.name == "avery"
+
+    served: list[Any] = []
+    monkeypatch.setattr(sp.gate.uvicorn, "run", lambda app, **_: served.append(app))
+    _gate_command(monkeypatch, "serve", "--data-dir", by_url)
+    answer = _get(served[0], "/session/me", printed[0])
+    assert answer.status_code == 200 and answer.json()["actor"]["name"] == "avery"
+    assert list(here.iterdir()) == []
+
+
+def test_a_login_link_minted_by_the_command_signs_in_once_on_any_server(
+    client: object, by_url: str, here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The command and the servers share only the bucket, so the link's one use is counted there."""
+    sp.init_gate(_records(client), operator="avery")
+    with sp.open(_records(client)) as first, sp.open(_records(client)) as second:
+        _gate_command(monkeypatch, "login", "--data-dir", by_url, "--actor", "avery")
+        link = parse_qs(urlsplit(capsys.readouterr().out.strip()).query)["token"][0]
+        signed_in = first._client.get("/session/login", params={"token": link})
+        assert signed_in.status_code == 303 and sp.gate.SESSION_COOKIE in signed_in.cookies
+        for server in (first, second):
+            again = server._client.get("/session/login", params={"token": link})
+            assert again.status_code == 403 and "already used" in again.text
+        assert second._client.get("/session/login", params={"token": "never-minted"}).status_code == 403
+    assert list(here.iterdir()) == []
+
+
+@pytest.mark.parametrize("spelled", [Path(URL), str(Path(URL)), URL.replace("s3:", "S3:"), "gs://workspace/preprod"])
+def test_a_url_that_names_no_records_is_refused_before_it_becomes_a_folder(here: Path, spelled: str | Path) -> None:
+    for opening in (
+        lambda: sp.init_gate(spelled, operator="avery"),
+        lambda: sp.open(spelled),
+        lambda: sp.read(spelled),
+        lambda: GateStore(spelled),
+        lambda: sp.local.sandbox("avery", data_dir=spelled),
+        lambda: sp.gate.mint_login_link(spelled, actor_id="sp://actor/avery"),
+    ):
+        with pytest.raises(ValueError, match="s3://bucket/prefix"):
+            opening()
+    assert list(here.iterdir()) == []
+
+
+@pytest.mark.parametrize("folder", ["gate", "runs:7/gate"])
+def test_a_folder_stays_a_folder(here: Path, folder: str) -> None:
+    created = sp.init_gate(folder, operator="avery")
+    assert (here / folder / "gate.db").is_file()
+    with sp.open(Path(folder)) as world:
+        assert world.login(created.credential).me.name == "avery"
+
+
+# -- the local index lives as long as the worlds open on it -----------------------------------------------------------
+# Class (folders): a temporary folder outlives its use whenever the only thing that removes it is a ``close()`` that is
+# never reached, or that does not know the folder. Class (staleness): an open answers from old records whenever this
+# process still holds an index an earlier open built.
+
+
+@pytest.mark.parametrize("named", ["url", "records"])
+def test_a_world_closed_leaves_no_folder(client: object, by_url: str, temp: Path, named: str) -> None:
+    where = by_url if named == "url" else _records(client)
+    created = sp.init_gate(where, operator="avery")
+    assert list(temp.iterdir()) == []
+    with sp.open(where) as world:
+        world.login(created.credential).scopes.create(parent=sp.ROOT, path="desk", reason="a write")
+        assert len(list(temp.iterdir())) == 1
+    assert list(temp.iterdir()) == []
+
+
+def test_a_world_closed_leaves_the_others_on_its_records_open(client: object, by_url: str, temp: Path) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    server = GateStore(by_url)
+    first, second = sp.open(by_url), sp.open(by_url)
+    first.close()
+    second.login(created.credential).scopes.create(parent=sp.ROOT, path="kept", reason="its index is still there")
+    assert "/kept" in {scope.display_path for scope in server.list_scopes()}
+    second.close()
+    second.close()  # closing twice gives back one hold, not the server's too
+    assert "/kept" in {scope.display_path for scope in server.list_scopes()}
+    server.close()
+    assert list(temp.iterdir()) == []
+
+
+def test_a_composition_that_builds_its_own_store_leaves_no_folder(client: object, temp: Path) -> None:
+    def composed(where: Any) -> Any:
+        return sp.gate.create_app(where, gate_store=GateStore(where))
+
+    created = sp.init_gate(_records(client), operator="avery")
+    with sp.open(_records(client), app_factory=composed) as world:
+        assert world.login(created.credential).me.name == "avery"
+    assert list(temp.iterdir()) == []
+
+
+def _gap_in_the_log(client: Any) -> None:
+    keys = _records(client)._keys("log")
+    client.delete_object(Bucket=BUCKET, Key=keys[len(keys) // 2])
+
+
+def _newer_schema(client: Any) -> None:
+    records = _records(client)
+    newest = records._keys("snapshot")[-1]
+    with tempfile.TemporaryDirectory() as folder:
+        database = Path(folder) / "gate.db"
+        database.write_bytes(records._get(newest) or b"")
+        with closing(sqlite3.connect(database)) as connection:
+            connection.execute("UPDATE meta SET value='999' WHERE key='schema_version'")
+            connection.commit()
+        client.put_object(Bucket=BUCKET, Key=newest, Body=database.read_bytes())
+
+
+def _unreadable_session_secret(client: Any) -> None:
+    client.put_object(Bucket=BUCKET, Key=f"{PREFIX}/session_secret", Body=b"\xff\xfe")
+
+
+@pytest.mark.parametrize("breaks", [_gap_in_the_log, _newer_schema, _unreadable_session_secret])
+def test_an_open_that_fails_leaves_no_folder(client: object, temp: Path, breaks: Callable[[Any], None]) -> None:
+    world, *_ = _expert_world(_records(client))
+    world.close()
+    breaks(client)
+    before = set(temp.iterdir())
+    with pytest.raises((RuntimeError, ValueError)):
+        sp.open(_records(client))
+    assert set(temp.iterdir()) == before
+
+
+def test_an_init_that_fails_leaves_no_folder(client: object, temp: Path) -> None:
+    with pytest.raises(ValueError, match="actor name"):
+        sp.init_gate(_records(client), operator="avery; drop")
+    assert list(temp.iterdir()) == []
+
+
+def test_a_store_dropped_without_close_leaves_no_folder(client: object, temp: Path) -> None:
+    sp.init_gate(_records(client), operator="avery")
+    before = set(temp.iterdir())
+    store = GateStore(_records(client))
+    assert len(set(temp.iterdir()) - before) == 1
+    del store
+    gc.collect()
+    assert set(temp.iterdir()) == before
+
+
+_PROCESS = f"""
+import os, sys, tempfile
+import boto3
+from moto import mock_aws
+import sp, sp.gate
+
+with mock_aws():
+    boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="{BUCKET}")
+    created = sp.init_gate("{URL}", operator="avery")
+"""
+
+
+def _folders(temp: Path) -> list[str]:
+    return sorted(path.name for path in temp.iterdir() if path.name.startswith("sp-"))
+
+
+@pytest.mark.acceptance
+def test_a_process_that_exits_without_closing_leaves_no_folder(tmp_path: Path) -> None:
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    left_open = f"""
+    world = sp.open("{URL}")
+    assert world.login(created.credential).me.name == "avery"
+    from_bucket = sp.read("{URL}")
+    sp.init_gate("{tmp_path / 'gate'}", operator="avery")
+    from_folder = sp.read("{tmp_path / 'gate'}")
+    print(len([name for name in os.listdir(tempfile.gettempdir()) if name.startswith("sp-")]))
+"""
+    finished = subprocess.run(
+        [sys.executable, "-c", _PROCESS + left_open],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env={**os.environ, "TMPDIR": str(temp), "AWS_DEFAULT_REGION": "us-east-1"},
+    )
+    assert finished.returncode == 0, finished.stderr
+    assert finished.stdout.strip() == "3", finished.stdout
+    assert _folders(temp) == []
+
+
+@pytest.mark.acceptance
+def test_a_server_stopped_by_a_signal_leaves_no_folder(tmp_path: Path) -> None:
+    """uvicorn ends a SIGTERM'd process by raising the signal again, past every exit hook: the app's own shutdown is
+    where its index goes."""
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    port = sp.local._free_port()
+    serve = f"""
+    sys.argv = ["sp.gate", "serve", "--data-dir", "{URL}", "--port", "{port}"]
+    sp.gate.main()
+"""
+    server = subprocess.Popen(
+        [sys.executable, "-c", _PROCESS + serve],
+        env={**os.environ, "TMPDIR": str(temp), "AWS_DEFAULT_REGION": "us-east-1"},
+    )
+    try:
+        deadline = time.monotonic() + 120
+        while True:
+            try:
+                if httpx.get(f"http://127.0.0.1:{port}/health", timeout=1.0).is_success:
+                    break
+            except httpx.HTTPError:
+                assert server.poll() is None and time.monotonic() < deadline, "the gate did not start"
+                time.sleep(0.05)
+        assert len(_folders(temp)) == 1
+        server.send_signal(signal.SIGTERM)
+        server.wait(timeout=30)
+    finally:
+        server.kill()
+        server.wait(timeout=30)
+    assert _folders(temp) == []
+
+
+@pytest.mark.parametrize("named", ["url", "records"])
+def test_a_world_reopened_in_one_process_reads_what_was_written_since(client: object, by_url: str, named: str) -> None:
+    where = by_url if named == "url" else _records(client)
+    created = sp.init_gate(where, operator="avery")
+
+    def paths(world: sp.World) -> set[str]:
+        return {scope.display_path for scope in world.login(created.credential).scopes.list()}
+
+    def written_elsewhere(path: str) -> None:
+        with sp.open(_records(client)) as other:
+            other.login(created.credential).scopes.create(parent=sp.ROOT, path=path, reason="another process writes")
+
+    with sp.open(where) as world:
+        assert "/a" not in paths(world)
+    written_elsewhere("a")
+    with sp.open(where) as reopened:
+        assert "/a" in paths(reopened)
+        written_elsewhere("b")
+        with sp.open(where) as beside:  # the first is still open, and shares its index with this one
+            assert "/b" in paths(beside) and "/b" in paths(reopened)
+            beside.login(created.credential).scopes.create(parent=sp.ROOT, path="c", reason="one index, two worlds")
+            assert "/c" in paths(reopened)
