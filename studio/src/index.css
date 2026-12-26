@@ -1,0 +1,131 @@
+@import "tailwindcss";
+@import "./fonts.css";
+@import "./theme.css";
+
+@custom-variant dark (&:where(.dark, .dark *)); /* hd:globals.css:6 */
+
+/*
+ * Map the two-source tokens into Tailwind theme keys, mirroring the lab's
+ * mapping (hd:globals.css:23-76) so utilities like bg-background exist.
+ */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-soft-foreground: var(--soft-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  /* hd ADR 0002 (globals.css:41-46): --border/--input ARE the foreground
+     ink — dilute at use. The hairline mix happens once here; recipes doing
+     custom borders apply their own mix: hairline 12%, well 7%, strong 30%. */
+  --color-border: color-mix(in oklab, var(--border) 12%, transparent);
+  --color-input: color-mix(in oklab, var(--input) 12%, transparent);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);   /* hd:globals.css:48 */
+  --radius-md: calc(var(--radius) - 2px);   /* hd:globals.css:49 */
+  --radius-lg: var(--radius);               /* hd:globals.css:50 */
+  --radius-xl: calc(var(--radius) + 4px);   /* hd:globals.css:51 */
+  --font-sans: var(--type-font-sans);
+  --font-mono: var(--type-font-mono);
+  /* Role-scale utilities (text-title, text-label, ...) — hd:globals.css:54-75 */
+  --text-title: var(--type-title);
+  --text-title--line-height: var(--type-title-lh);
+  --text-title--letter-spacing: var(--type-title-ls);
+  --text-title--font-weight: var(--type-title-fw);
+  --text-label: var(--type-label);
+  --text-label--line-height: var(--type-label-lh);
+  --text-label--letter-spacing: var(--type-label-ls);
+  --text-label--font-weight: var(--type-label-fw);
+  --text-paragraph: var(--type-paragraph);
+  --text-paragraph--line-height: var(--type-paragraph-lh);
+  --text-paragraph--letter-spacing: var(--type-paragraph-ls);
+  --text-paragraph--font-weight: var(--type-paragraph-fw);
+  --text-caption: var(--type-caption);
+  --text-caption--line-height: var(--type-caption-lh);
+  --text-caption--letter-spacing: var(--type-caption-ls);
+  --text-caption--font-weight: var(--type-caption-fw);
+  --text-micro: var(--type-micro);
+  --text-micro--line-height: var(--type-micro-lh);
+  --text-micro--letter-spacing: var(--type-micro-ls);
+  --text-micro--font-weight: var(--type-micro-fw);
+}
+
+/* polish: split-and-stagger screen entry (make-interfaces-feel-better §5)
+ * using the mock's own motion values — riseIn 240ms var(--ease) with 40ms
+ * steps — and honoring reduced motion (emil: reduced motion
+ * keeps comprehension transitions, drops movement). */
+@media (prefers-reduced-motion: no-preference) {
+  .screen > * {
+    animation: rise-in 240ms var(--ease) backwards;
+  }
+  .screen > *:nth-child(2) {
+    animation-delay: 40ms;
+  }
+  .screen > *:nth-child(3) {
+    animation-delay: 80ms;
+  }
+  .screen > *:nth-child(4) {
+    animation-delay: 120ms;
+  }
+  .screen > *:nth-child(n + 5) {
+    animation-delay: 150ms;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* shadcn's standard base layer (hd:globals.css:80-94). Without it, Tailwind
+ * v4 defaults `border` to currentColor — near-black borders instead of the
+ * diluted ink. */
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans text-paragraph;
+    /* The lab's smoothing treatment, verbatim (hd:globals.css:85-92 +
+     * App.tsx:150-153): smoothing does 70% of the work, then Inter Variable
+     * + tabular nums + optical sizing as the default. */
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-variant-numeric: tabular-nums;
+    font-optical-sizing: auto;
+  }
+  /* brand-tinted selection (jakub-typography §15) */
+  ::selection {
+    background: var(--primary-soft);
+  }
+  /* quiet scrollbars — thin, ink-washed, content-box clipped */
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: color-mix(in oklab, var(--foreground) 18%, transparent);
+    border: 3.5px solid transparent;
+    border-radius: 8px;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--foreground) 18%, transparent) transparent;
+  }
+}

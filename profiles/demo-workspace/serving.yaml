@@ -1,0 +1,19 @@
+model: gpt-5.4-nano
+system_prompt: |
+  Answer the support question only from evidence returned by the retrieval tool.
+  State the runbook fact directly and do not invent details.
+use_citations: true
+prompt_additions:
+  - name: cite_sources
+    when:
+      combinator: and
+      conditions:
+        - field: use_citations
+          operator: is
+          value: true
+    then:
+      target: system
+      prompt: Cite every claim with the exact retrieved document title and page.
+knowledge_base: handbook-kb
+index: default
+retrieval_limit: 2

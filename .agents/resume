@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Superposition's tests and walkthroughs own their subprocess lifetimes; there
+# are no persistent backing services to reconnect.
+echo "[resume] No persistent services to reconnect"

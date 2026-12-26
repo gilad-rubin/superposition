@@ -1,0 +1,406 @@
+"""Servers that share one world's records in S3 see each other's saves (a dev box, pre-prod and prod).
+
+A reading follows the log: one refresh takes in what another process wrote, as one batch, reading only the entries
+after its position. Two writers from one position: the conditional create picks one, the other is moved and loses
+nothing. A put whose answer was lost is read back, never written twice. A command id makes a retry, even from a
+restarted process or another server, answer what the first try did and act once. A Save from an old form on a server
+that was behind gets the conflict against the version the person edited.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import closing
+from typing import Any
+
+import boto3
+import pytest
+from botocore.exceptions import ReadTimeoutError
+from moto import mock_aws
+from test_reading import NAME, _approve, _make_live, _reads
+
+import sp
+from sp.records import RecordFilter
+from sp.store import GateStore, _s3
+
+BUCKET = "workspace"
+PREFIX = "preprod/superposition"
+
+
+class _Counted:
+    """A boto3 client that counts the calls made on it by name."""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+        self.calls: Counter[str] = Counter()
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self._client, name)
+        if not callable(attribute):
+            return attribute
+
+        def counted(*args: Any, **kwargs: Any) -> Any:
+            self.calls[name] += 1
+            return attribute(*args, **kwargs)
+
+        return counted
+
+
+class _LosesAnswers(_Counted):
+    """The next ``lose`` log puts land in S3, then fail as their answer is lost: a read timeout, or the client's own
+    retry meeting its first try (412)."""
+
+    def __init__(self, client: Any, *, how: str) -> None:
+        super().__init__(client)
+        self.how = how
+        self.lose = 0
+
+    def put_object(self, **kwargs: Any) -> Any:
+        self.calls["put_object"] += 1
+        answer = self._client.put_object(**kwargs)
+        if self.lose and "/log/" in kwargs["Key"]:
+            self.lose -= 1
+            if self.how == "timeout":
+                raise ReadTimeoutError(endpoint_url=f"https://s3/{kwargs['Key']}")
+            return self._client.put_object(**kwargs)  # the retry: 412, its first try is there
+        return answer
+
+
+@pytest.fixture
+def client() -> Iterator[Any]:
+    with mock_aws():
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket=BUCKET)
+        yield s3
+
+
+def _records(client: Any) -> sp.S3Records:
+    """One server's view of the bucket: nothing local, everything read from S3."""
+    return sp.S3Records(bucket=BUCKET, prefix=PREFIX, client=client)
+
+
+def _scope_paths(world: sp.World, key: sp.Credential) -> list[str]:
+    return sorted(scope.display_path for scope in world.login(key).scopes.list())
+
+
+def _segments(reading: sp.Reading) -> set[str]:
+    """The scope names in a reading's own index: what its verbs answer from."""
+    with closing(sqlite3.connect(reading._store.database)) as connection:
+        return {row[0] for row in connection.execute("SELECT segment FROM scopes")}
+
+
+def _logged(client: Any) -> int:
+    pages = client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=f"{PREFIX}/log/")
+    return sum(len(page.get("Contents", [])) for page in pages)
+
+
+# -- a reader follows the log ---------------------------------------------------------------------------------------
+
+
+def test_a_reading_sees_another_servers_release_after_one_refresh_with_no_reopen(client: Any) -> None:
+    preprod, operator_key, editor = _approve(_records(client), "Credit outages by the hour.", 7)
+    prod = sp.read(_records(client))
+    opened_at = prod.position
+    assert _reads(prod)["subject"] == f"{NAME}#7"
+
+    prompts = next(scope for scope in editor.scopes.list() if scope.display_path.strip("/") == "prompts")
+    _make_live(preprod.login(operator_key), editor, prompts, "Credit outages by the hour; check the status page hourly.", 8)
+    assert _reads(prod)["subject"] == f"{NAME}#7"  # nothing moves under a reader until it refreshes
+
+    reached = prod.refresh()
+    now = _reads(prod)
+    assert reached == prod.position == _logged(client) > opened_at
+    assert now["subject"] == f"{NAME}#8" and now["words"] == "Credit outages by the hour; check the status page hourly."
+    assert len(now["made"]) == 2 and now["sealed"] == [f"{NAME}#7", f"{NAME}#8"]
+    assert prod.refresh() == reached  # nothing new: the same position
+    prod.close()
+    preprod.close()
+
+
+def test_a_writing_server_follows_the_other_servers_saves_too(client: Any) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    dev = sp.open(_records(client))
+    preprod = sp.open(_records(client))
+    dev.login(created.credential).scopes.create(parent=sp.ROOT, path="from-dev", reason="the dev box saves")
+    assert "/from-dev" not in _scope_paths(preprod, created.credential)
+    assert preprod.refresh() == _logged(client)
+    assert "/from-dev" in _scope_paths(preprod, created.credential)
+    dev.close()
+    preprod.close()
+
+
+def test_a_key_renewed_on_one_server_ends_the_old_one_on_the_other_at_its_refresh(client: Any) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    dev, preprod = sp.open(_records(client)), sp.open(_records(client))
+    operator = dev.login(created.credential)
+    noa = operator.actors.add(name="noa", kind="human", grants=[], reason="a member")
+    preprod.refresh()
+    signed_in = preprod.login(noa.credential)
+
+    renewed = operator.actors.renew_key(noa.actor.id, reason="noa lost it")
+    preprod.refresh()
+
+    with pytest.raises(sp.AuthenticationError):
+        signed_in.my_grants()
+    assert preprod.login(renewed.credential).me.actor == noa.actor
+    dev.close()
+    preprod.close()
+
+
+def test_a_refresh_takes_its_batch_in_at_once_never_part_of_it(client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    writer = sp.open(_records(client))
+    reading = sp.read(_records(client))
+    start = reading.position
+    operator = writer.login(created.credential)
+    for index in range(3):
+        operator.scopes.create(parent=sp.ROOT, path=f"batch-{index}", reason="one entry each")
+
+    seen: list[tuple[int, int]] = []
+    apply = _s3._apply
+
+    def watched(connection: sqlite3.Connection, statements: Any) -> None:
+        apply(connection, statements)
+        # What any other query of the index sees while the batch goes in.
+        with closing(sqlite3.connect(reading._store.database)) as other:
+            position = int(other.execute("SELECT value FROM meta WHERE key = 's3_seq'").fetchone()[0])
+            batch = other.execute("SELECT COUNT(*) FROM scopes WHERE segment LIKE 'batch-%'").fetchone()[0]
+        seen.append((position, batch))
+
+    monkeypatch.setattr(_s3, "_apply", watched)
+    end = reading.refresh()
+    assert end > start + 2 and len(seen) == end - start
+    assert set(seen) == {(start, 0)}, f"a query saw the index between two positions: {sorted(set(seen))}"
+    monkeypatch.undo()
+    assert {"batch-0", "batch-1", "batch-2"} <= _segments(reading)
+    reading.close()
+    writer.close()
+
+
+def test_a_writing_servers_query_answers_from_one_position_while_it_follows(
+    client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    dev, preprod = sp.open(_records(client)), sp.open(_records(client))
+    operator = dev.login(created.credential)
+    operator.register_kind(sp.KindManifest(kind="instructions", family="document-payload"))
+    operator.instances.create(kind="instructions", name="first", content={"text": "1"}, scope=sp.ROOT, reason="one")
+    preprod.refresh()
+    operator.instances.create(kind="instructions", name="second", content={"text": "2"}, scope=sp.ROOT, reason="two")
+    store = GateStore(preprod._records)  # the pre-prod server's own index, as its gate queries it
+    count = GateStore._plane_count
+    following: list[threading.Thread] = []
+
+    def count_then_follow(self: GateStore, *args: Any, **kwargs: Any) -> int:
+        counted = count(self, *args, **kwargs)
+        if not following:
+            # The server's every-few-seconds refresh, between this query's count and its rows.
+            following.append(threading.Thread(target=preprod.refresh))
+            following[0].start()
+            following[0].join(timeout=1.0)
+        return counted
+
+    monkeypatch.setattr(GateStore, "_plane_count", count_then_follow)
+    answer = store.query(RecordFilter(record="instance"), include_records=True)
+    following[0].join()
+    monkeypatch.undo()
+    assert answer.count == len(answer.records) == 1, (
+        f"one query answered from two positions: count {answer.count}, rows {len(answer.records)}"
+    )
+    assert store.query(RecordFilter(record="instance")).count == 2  # the refresh went in once the query was done
+    store.close()
+    dev.close()
+    preprod.close()
+
+
+def test_a_refresh_inside_a_store_verb_is_refused(client: Any) -> None:
+    sp.init_gate(_records(client), operator="avery")
+    with sp.open(_records(client)) as world, GateStore(world._records) as store, store.borrow():
+        with pytest.raises(RuntimeError, match="two positions"):
+            world.refresh()
+
+
+def test_a_refresh_reads_only_the_entries_after_its_position(client: Any) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    for index in range(5):
+        with sp.open(_records(client)) as earlier:
+            earlier.login(created.credential).scopes.create(parent=sp.ROOT, path=f"old-{index}", reason="history")
+    counted = _Counted(client)
+    reading = sp.read(_records(counted))  # type: ignore[arg-type]
+    with sp.open(_records(client)) as writer:
+        operator = writer.login(created.credential)
+        for index in range(3):
+            operator.scopes.create(parent=sp.ROOT, path=f"new-{index}", reason="three new entries")
+
+    new_entries = _logged(client) - reading.position
+    assert new_entries >= 3
+    counted.calls.clear()
+    reading.refresh()
+    # One GET per new entry and one for the number not yet written; never a listing of the log.
+    assert counted.calls == Counter({"get_object": new_entries + 1}), counted.calls
+    counted.calls.clear()
+    reading.refresh()
+    assert counted.calls == Counter({"get_object": 1}), counted.calls
+    reading.close()
+
+
+def test_a_folder_reading_refreshes_by_copying_the_world_again(tmp_path: Any) -> None:
+    created = sp.init_gate(tmp_path, operator="avery")
+    reading = sp.read(tmp_path)
+    with sp.open(tmp_path) as world:
+        world.login(created.credential).scopes.create(parent=sp.ROOT, path="later", reason="after the reading opened")
+    before = _segments(reading)
+    assert reading.refresh() is None and reading.position is None
+    assert "later" not in before and "later" in _segments(reading)
+    reading.close()
+
+
+# -- writers --------------------------------------------------------------------------------------------------------
+
+
+def test_two_writers_from_one_position_one_wins_and_the_other_is_moved_losing_nothing(client: Any) -> None:
+    sp.init_gate(_records(client), operator="avery")
+    with sp.read(_records(client)) as reading:
+        actor = reading.list_actors()[0].id
+    first, second = GateStore(_records(client)), GateStore(_records(client))
+    assert first.records.position == second.records.position  # type: ignore[union-attr]
+
+    first.begin_replay(actor_id=actor, key="first", request_hash="a")
+    with pytest.raises(sp.StoreMoved, match="another process wrote gate record"):
+        second.begin_replay(actor_id=actor, key="second", request_hash="b")
+    assert second.replay_row(actor_id=actor, key="second") is None  # rolled back: nothing half-written
+    assert second.replay_row(actor_id=actor, key="first") is None
+
+    second.refresh()
+    second.begin_replay(actor_id=actor, key="second", request_hash="b")
+    assert second.replay_row(actor_id=actor, key="first") is not None
+    first.close()
+    second.close()
+    fresh = GateStore(_records(client))
+    assert {key: fresh.replay_row(actor_id=actor, key=key) is not None for key in ("first", "second")} == {
+        "first": True,
+        "second": True,
+    }
+    fresh.close()
+
+
+@pytest.mark.parametrize("how", ["timeout", "retry-meets-first-try"])
+def test_a_write_whose_answer_was_lost_counts_once(client: Any, how: str) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    flaky = _LosesAnswers(client, how=how)
+    records = _records(flaky)
+    with sp.open(records) as world:
+        operator = world.login(created.credential)
+        before = records.position
+        operator.scopes.create(parent=sp.ROOT, path="sized", reason="how many entries one write logs")
+        per_write = records.position - before  # its claim, its act and its stored answer
+        flaky.lose = per_write  # every entry of the next write lands with its answer lost
+        operator.scopes.create(parent=sp.ROOT, path="answer-lost", reason="S3 kept it; its answer was lost")
+        assert flaky.lose == 0 and records.position == before + 2 * per_write == _logged(client)
+        operator.scopes.create(parent=sp.ROOT, path="next", reason="the next write takes the next numbers")
+        assert records.position == before + 3 * per_write == _logged(client)
+    with sp.open(_records(client)) as fresh:
+        assert _scope_paths(fresh, created.credential).count("/answer-lost") == 1
+
+
+# -- command ids ----------------------------------------------------------------------------------------------------
+
+
+def _park(session: sp.Session, scope: sp.Scope) -> sp.Decision:
+    return session.interrupts.park(
+        kind="member_flag",
+        prompt="item 20261108-0067",
+        options=["add", "dismiss"],
+        payload={"item": "20261108-0067"},
+        response_key="20261108-0067",
+        scope=scope,
+        reason="a member flagged an answer",
+    )
+
+
+def test_the_same_command_id_applies_once_and_answers_the_same_across_a_restart(client: Any) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    with sp.open(_records(client)) as world:
+        operator = world.login(created.credential)
+        inbox = operator.scopes.create(parent=sp.ROOT, path="inbox", reason="members' flags")
+        with sp.command("flag-20261108-0067"):
+            first = _park(operator, inbox)
+    with sp.open(_records(client)) as restarted:  # a new process: nothing local, the ledger read back from S3
+        operator = restarted.login(created.credential)
+        with sp.command("flag-20261108-0067"):
+            again = _park(operator, inbox)
+        pending = operator.decisions.list(status="pending")
+    assert again.id == first.id and again == first
+    assert [decision.id for decision in pending] == [first.id]
+
+
+def test_a_retry_on_a_server_that_was_behind_answers_what_the_first_server_did(client: Any) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    dev, preprod = sp.open(_records(client)), sp.open(_records(client))
+    on_dev = dev.login(created.credential)
+    inbox = on_dev.scopes.create(parent=sp.ROOT, path="inbox", reason="members' flags")
+    on_preprod = preprod.login(created.credential)  # opened before dev's writes: behind
+    with sp.command("flag-two-servers"):
+        first = _park(on_dev, inbox)
+        second = on_dev.scopes.create(parent=inbox, path="refunds", reason="a second write in the same command")
+    with sp.command("flag-two-servers"):
+        again = _park(on_preprod, inbox)
+        second_again = on_preprod.scopes.create(parent=inbox, path="refunds", reason="a second write in the same command")
+    assert (again.id, second_again.id) == (first.id, second.id)
+    assert [decision.id for decision in on_preprod.decisions.list(status="pending")] == [first.id]
+    dev.close()
+    preprod.close()
+
+
+def test_a_write_moved_between_its_claim_and_its_act_is_refused_and_its_retry_acts_once(
+    client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    dev, preprod = sp.open(_records(client)), sp.open(_records(client))
+    late = preprod._records
+    claim = GateStore.begin_replay
+    racing = {"armed": True}
+
+    def claim_then_dev_writes(self: GateStore, **kwargs: Any) -> Any:
+        claimed = claim(self, **kwargs)
+        if self.records is late and racing.pop("armed", False):
+            dev.login(created.credential).scopes.create(parent=sp.ROOT, path="dev-meanwhile", reason="a race")
+        return claimed
+
+    monkeypatch.setattr(GateStore, "begin_replay", claim_then_dev_writes)
+    on_preprod = preprod.login(created.credential)
+    with sp.command("save-raced"), pytest.raises(sp.StoreMoved, match="another process wrote") as moved:
+        on_preprod.scopes.create(parent=sp.ROOT, path="raced", reason="pre-prod saves")
+    assert isinstance(moved.value, sp.Conflict)  # the gate's 409, raised again as its type: a caller matches no words
+    with sp.command("save-raced"):
+        saved = on_preprod.scopes.create(parent=sp.ROOT, path="raced", reason="pre-prod saves")
+    paths = _scope_paths(preprod, created.credential)
+    assert saved.display_path == "/raced" and paths.count("/raced") == 1 and "/dev-meanwhile" in paths
+    dev.close()
+    preprod.close()
+
+
+def test_a_save_from_an_old_form_on_a_server_that_was_behind_gets_the_conflict_against_the_version_edited(
+    client: Any,
+) -> None:
+    created = sp.init_gate(_records(client), operator="avery")
+    dev = sp.open(_records(client))
+    operator = dev.login(created.credential)
+    operator.register_kind(sp.KindManifest(kind="instructions", family="document-payload"))
+    edited = operator.instances.create(
+        kind="instructions", name=NAME, content={"text": "v1"}, scope=sp.ROOT, reason="the first words"
+    )
+    preprod = sp.open(_records(client))
+    form = preprod.login(created.credential).instances.select(f"instructions/{NAME}")  # a form opened at v1
+    newer = operator.instances.select(f"instructions/{NAME}").publish(content={"text": "v2"}, reason="dev saves")
+
+    with pytest.raises(sp.StaleSubject) as refused:
+        form.publish(content={"text": "v2 from an old form"}, reason="pre-prod saves its old form")
+    assert refused.value.pinned == edited.id and refused.value.current == newer.id
+    preprod.refresh()
+    assert preprod.login(created.credential).instances.select(f"instructions/{NAME}").content() == {"text": "v2"}
+    dev.close()
+    preprod.close()

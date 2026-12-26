@@ -1,0 +1,86 @@
+{
+  "0002": {
+    "C1": {"file": "tests/test_slice1.py", "test": "test_c1_fresh_world_bootstraps"},
+    "C2": {"file": "tests/test_slice1.py", "test": "test_c2_same_values_mint_same_resolution"},
+    "C3": {"file": "tests/test_slice1.py", "test": "test_c3_resolution_records_chosen_defaults"},
+    "C4": {"file": "tests/test_slice1.py", "test": "test_c4_explore_and_optuna_observe_branch_conditional_top_k_bounds"},
+    "C5": {"file": "tests/test_slice1.py", "test": "test_c5a_superseded_resolve_verb_is_absent"},
+    "C6": {"file": "tests/test_phoenix.py", "test": "test_c6_two_configurations_round_trip_only_their_own_phoenix_trace", "cheap": "tests/test_recorded_traces.py::test_in_memory_export_counterpart_round_trips_resolution_and_span_shape"},
+    "C7": {"file": "tests/test_slice1.py", "test": "test_c7_hammer_applies_one_resolution", "cheap": "tests/test_slice1.py::test_c7_in_process_concurrency_counterpart"},
+    "C8": {"file": "tests/test_slice1.py", "test": "test_c8_agent_proposes_kb"},
+    "C9": {"file": "tests/test_slice1.py", "test": "test_c9_resolve_dereferences_every_minted_id"},
+    "C10": {"file": "tests/test_phoenix.py", "test": "test_c10_phoenix_uses_local_sqlite_without_a_container", "cheap": "tests/test_recorded_traces.py::test_phoenix_recording_regenerator_is_local_and_containerless"}
+  },
+  "0003": {
+    "K1": {"file": "tests/test_slice2.py", "test": "test_k1_fresh_world_ingests_real_runbooks"},
+    "K2": {"file": "tests/test_slice2.py", "test": "test_k2_second_index_has_distinct_identity"},
+    "K3": {"file": "tests/test_slice2.py", "test": "test_k3_same_title_parks"},
+    "K4": {"file": "tests/test_slice2.py", "test": "test_k4_replace_survives_restart", "cheap": "tests/test_slice2.py::test_k4_replace_survives_restart_and_changes_content_not_only_version"},
+    "K5": {"file": "tests/test_slice2.py", "test": "test_k5_keep_both_and_archive_old"},
+    "K6": {"file": "tests/test_slice2.py", "test": "test_k6_agent_cannot_apply_upload_decision"},
+    "K7": {"file": "tests/test_slice2.py", "test": "test_k7_add_index_does_not_reupload"},
+    "K8": {"file": "tests/test_slice2.py", "test": "test_k8_ingest_trace_is_queryable", "cheap": "tests/test_slice2.py::test_k8_ingest_trace_in_memory_counterpart"},
+    "K9": {"file": "tests/test_slice2.py", "test": "test_k9_concurrent_upload_resolutions", "cheap": "tests/test_slice2.py::test_k9_in_process_concurrent_upload_counterpart"},
+    "K10": {"file": "tests/test_slice2.py", "test": "test_k10_instance_version_resolves"}
+  },
+  "0004": {
+    "K1": {"file": "tests/test_slice3.py", "test": "test_k1_k2_k3_fresh_registered_agent"},
+    "K2": {"file": "tests/test_slice3.py", "test": "test_k1_k2_k3_fresh_registered_agent"},
+    "K3": {"file": "tests/test_slice3.py", "test": "test_k1_k2_k3_fresh_registered_agent"},
+    "K4": {"file": "tests/test_slice3.py", "test": "test_k4_k5_k6_one_trace", "cheap": "tests/test_slice3.py::test_k4_k5_k6_in_memory_counterpart"},
+    "K5": {"file": "tests/test_slice3.py", "test": "test_k4_k5_k6_one_trace", "cheap": "tests/test_slice3.py::test_k4_k5_k6_in_memory_counterpart"},
+    "K6": {"file": "tests/test_slice3.py", "test": "test_k4_k5_k6_one_trace", "cheap": "tests/test_slice3.py::test_k4_k5_k6_in_memory_counterpart"},
+    "K7": {"file": "tests/test_slice3.py", "test": "test_k7_all_caller_controlled_pin_surfaces"},
+    "K8": {"file": "tests/test_slice3.py", "test": "test_k8_end_users_are_opaque_trace_data"},
+    "K9": {"file": "tests/test_slice3.py", "test": "test_k9_missing_referents_fail_before_the_model_runs"},
+    "K10": {"file": "tests/test_slice3.py", "test": "test_k10_demo_runs_without_openai_key"}
+  },
+  "0005": {
+    "K1": {"file": "tests/test_slice4.py", "test": "test_k1_k2_k3_verdict_authorship", "cheap": "tests/test_recorded_traces.py::test_slice4_in_memory_verdict_preserves_actor_and_trace_subject"},
+    "K2": {"file": "tests/test_slice4.py", "test": "test_k1_k2_k3_verdict_authorship", "cheap": "tests/test_recorded_traces.py::test_slice4_in_memory_verdict_preserves_actor_and_trace_subject"},
+    "K3": {"file": "tests/test_slice4.py", "test": "test_k3_rejects_other_project_rootless", "cheap": "tests/test_recorded_traces.py::test_slice4_in_memory_verdict_preserves_actor_and_trace_subject"},
+    "K4": {"file": "tests/test_slice4.py", "test": "test_k4_k5_agent_proposes_and_restarted_expert_admits_exact_golden"},
+    "K5": {"file": "tests/test_slice4.py", "test": "test_k4_k5_agent_proposes_and_restarted_expert_admits_exact_golden"},
+    "K6": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_k9_k10_frozen_evaluation_and_confounded_refusal", "cheap": "tests/test_slice4.py::test_k6_memory_changed_judge_default_changes_the_used_resolution"},
+    "K7": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_k9_k10_frozen_evaluation_and_confounded_refusal"},
+    "K8": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_k9_k10_frozen_evaluation_and_confounded_refusal", "cheap": "tests/test_recorded_traces.py::test_slice4_recorded_evaluation_fold_refuses_inconsistent_pins"},
+    "K9": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_k9_k10_frozen_evaluation_and_confounded_refusal", "cheap": "tests/test_recorded_traces.py::test_slice4_public_comparison_uses_recorded_evaluation_dependencies"},
+    "K10": {"file": "tests/test_slice4.py", "test": "test_k6_k7_k8_k9_k10_frozen_evaluation_and_confounded_refusal", "cheap": "tests/test_recorded_traces.py::test_slice4_public_comparison_uses_recorded_evaluation_dependencies"}
+  },
+  "0006": {
+    "K1": {"file": "tests/test_slice5.py", "test": "test_k1_human_seals_configured_runnable"},
+    "K2": {"file": "tests/test_slice5.py", "test": "test_k2_live_read_refuses_corrupt_prepared_index_bytes"},
+    "K3": {"file": "tests/test_slice5.py", "test": "test_k3_live_proposal_is_exact", "cheap": "tests/test_recorded_traces.py::test_slice5_recorded_release_evidence_matches_answer_exactly"},
+    "K4": {"file": "tests/test_slice5.py", "test": "test_k4_restart_authority_reapply", "cheap": "tests/test_manifest_spine.py::test_k4_exact_transition_stale_refuses_without_mutation"},
+    "K5": {"file": "tests/test_slice5_late.py", "test": "test_k5_live_is_ephemeral_fold", "cheap": "tests/test_manifest_spine.py::test_k5_deployment_is_folded_from_applied_decisions"},
+    "K6": {"file": "tests/test_slice5_late.py", "test": "test_k6_live_ask_derives_once", "cheap": "tests/test_recorded_traces.py::test_slice5_recorded_release_evidence_matches_answer_exactly"},
+    "K7": {"file": "tests/test_slice5_late.py", "test": "test_k7_a_to_b_to_a_rollback_rebuilds_nothing"},
+    "K8": {"file": "tests/test_slice5_late.py", "test": "test_k8_authenticated_text_date_query", "cheap": "tests/test_slice5_repairs.py::test_k8_query_helper_has_no_auth_bypass_flag"},
+    "K9": {"file": "tests/test_slice5_late.py", "test": "test_k9_deterministic_walkthrough", "cheap": "tests/test_slice3.py::test_k10_demo_runs_without_openai_key"},
+    "K10": {"file": "tests/test_slice5_late.py", "test": "test_k10_storage_remains_on_existing_spines", "cheap": "tests/test_slice5_late.py::test_k10_runtime_scope_and_git_optional_structure"}
+  },
+  "0007": {
+    "K1": {"file": "tests/test_manifest_spine.py", "test": "test_k1_one_content_addressed_manifest_table"},
+    "K2": {"file": "tests/test_manifest_spine.py", "test": "test_k2_legacy_world_refuses_without_mutation"},
+    "K3": {"file": "tests/test_tiers.py", "test": "test_prd0007_k3_public_resolver_is_uniform"},
+    "K4": {"file": "tests/test_manifest_spine.py", "test": "test_k4_exact_transition_stale_refuses"},
+    "K5": {"file": "tests/test_manifest_spine.py", "test": "test_k5_deployment_is_folded"},
+    "K6": {"file": "tests/test_tiers.py", "test": "test_prd0007_k6_core_has_no_handbook_imports"},
+    "K7": {"file": "tests/test_manifest_spine.py", "test": "test_k7_capture_invokes_only_the_host_executor"},
+    "K8": {"file": "tests/test_manifest_spine.py", "test": "test_k8_actor_is_pathless"},
+    "K9": {"file": "tests/test_manifest_spine.py", "test": "test_k9_authzen_models_serialize"},
+    "K10": {"file": "tests/test_slice5_late.py", "test": "test_k9_deterministic_walkthrough_runs_without_provider_key", "cheap": "tests/test_tiers.py::test_prd0007_k10_public_mint_runs_outside_git"}
+  },
+  "0008": {
+    "K1": {"file": "tests/test_exact_identity.py", "test": "test_exact_code_material_and_effective_groups_diverge"},
+    "K2": {"file": "tests/test_exact_identity.py", "test": "test_exact_code_material_and_effective_groups_diverge"},
+    "K3": {"file": "tests/test_exact_identity.py", "test": "test_schema_decoration_shares_a_group"},
+    "K4": {"file": "tests/test_exact_identity.py", "test": "test_opaque_bound_state_refuses"},
+    "K5": {"file": "tests/test_exact_identity.py", "test": "test_comparison_reports_full_ids"},
+    "K6": {"file": "tests/test_exact_identity.py", "test": "test_historical_resolution_without_code_identity_refuses_grouping"},
+    "K7": {"file": "tests/test_exact_identity.py", "test": "test_effective_fingerprint_is_independent"},
+    "K8": {"file": "tests/test_exact_identity.py", "test": "test_nested_graph_bound_state_changes"},
+    "K9": {"file": "tests/test_slice1.py", "test": "test_c4_explore_and_optuna_observe_branch_conditional_top_k_bounds"},
+    "K10": {"file": "tests/test_exact_identity.py", "test": "test_comparison_reports_full_ids_from_the_one_effective_key"}
+  }
+}

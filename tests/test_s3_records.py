@@ -1,0 +1,286 @@
+"""Records in S3: a world written to a bucket reads back whole in a fresh process, and a second writer loses nothing."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing
+from pathlib import Path
+
+import boto3
+import pytest
+from moto import mock_aws
+
+import sp
+from sp.records import RecordFilter
+from sp.store import _s3
+
+BUCKET = "workspace"
+PREFIX = "preprod/superposition"
+
+
+@pytest.fixture
+def client() -> Iterator[object]:
+    with mock_aws():
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket=BUCKET)
+        yield s3
+
+
+def _records(client: object) -> sp.S3Records:
+    """A fresh process's view of the bucket: nothing local, everything read from S3."""
+    return sp.S3Records(bucket=BUCKET, prefix=PREFIX, client=client)
+
+
+def _dump(database: Path) -> list[str]:
+    with closing(sqlite3.connect(database)) as connection:
+        return list(connection.iterdump())
+
+
+def _expert_world(records: sp.S3Records) -> tuple[sp.World, sp.Credential, sp.Credential, sp.Credential, sp.Scope]:
+    created = sp.init_gate(records, operator="avery")
+    world = sp.open(records)
+    operator = world.login(created.credential)
+    helpdesk = operator.scopes.create(parent=sp.ROOT, path="helpdesk", reason="Helpdesk's inbox")
+    refunds = operator.scopes.create(parent=helpdesk, path="refunds", reason="one label")
+    expert = operator.actors.add(
+        name="lee-editor",
+        kind="human",
+        grants=[sp.Grant(act="runs.interrupt", scope_id=refunds.id, effect="perform")],
+        reason="decides refunds items",
+    )
+    agent = operator.actors.add(
+        name="routing-agent",
+        kind="agent",
+        grants=[sp.Grant(act="runs.interrupt", scope_id=helpdesk.id, effect="propose")],
+        reason="proposes only",
+    )
+    return world, created.credential, expert.credential, agent.credential, refunds
+
+
+def test_a_decision_survives_a_restart_and_the_world_reads_back_whole(client: object) -> None:
+    records = _records(client)
+    world, _, expert_key, agent_key, refunds = _expert_world(records)
+    agent = world.login(agent_key)
+    parked = agent.interrupts.park(
+        kind="member_flag",
+        prompt="item 20261106-1a2b3c4d",
+        options=["add", "dismiss"],
+        payload={"item": "20261106-1a2b3c4d", "rev": "sha256:00"},
+        response_key="20261106-1a2b3c4d",
+        scope=refunds,
+        reason="the agent proposes adding it",
+    )
+    assert parked.status == "pending" and parked.proposed_by_kind == "agent"
+    with pytest.raises(sp.SpError):
+        agent.decide(parked, option="add", reason="an agent may not decide")
+    expert = world.login(expert_key)
+    decided = expert.decide(parked, option="dismiss", reason="a duplicate of last week's")
+    assert decided.status == "resolved"
+    live = records.materialize() / "gate.db"
+    world.close()
+
+    reopened = _records(client)
+    assert reopened.materialize() != live.parent
+    assert _dump(reopened.materialize() / "gate.db") == _dump(live)
+    with sp.open(reopened) as again:
+        record = again.login(expert_key).decision(parked.id)
+    assert record.status == "resolved"
+    assert record.resolution == {"option": "dismiss"}
+    assert record.resolved_reason == "a duplicate of last week's"
+    assert record.resolved_by_kind == "human"
+
+
+def test_a_writer_behind_another_takes_its_write_in_then_writes_after_it_losing_nothing(client: object) -> None:
+    """Its first write meets the conditional create, refreshes and writes after the other (the race itself, one
+    winner and one ``StoreMoved``, is `test_servers_follow`)."""
+    first = _records(client)
+    world, key, *_ = _expert_world(first)
+    with sp.open(_records(client)) as other:
+        behind = other.login(key)
+        world.login(key).scopes.create(parent=sp.ROOT, path="written-first", reason="the first process writes")
+        behind.scopes.create(parent=sp.ROOT, path="written-second", reason="the second process is behind")
+        seen_behind = {scope.display_path for scope in behind.scopes.list()}
+    world.close()
+    with sp.open(_records(client)) as fresh:
+        paths = {scope.display_path for scope in fresh.login(key).scopes.list()}
+    assert {"/written-first", "/written-second"} <= paths
+    assert {"/written-first", "/written-second"} <= seen_behind
+
+
+def test_the_log_folds_into_a_snapshot_an_open_starts_from(client: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_s3, "CHECKPOINT_EVERY", 3)
+    records = _records(client)
+    world, key, *_ = _expert_world(records)
+    operator = world.login(key)
+    for index in range(4):
+        operator.scopes.create(parent=sp.ROOT, path=f"fold-{index}", reason="fill the log")
+    live = records.materialize() / "gate.db"
+    world.close()
+    snapshots = records._keys("snapshot")
+    assert len(snapshots) > 1
+    newest = _s3._seq_of(snapshots[-1])
+    reopened = _records(client)
+    replayed = len(reopened._keys("log", after=_s3._seq_key(reopened.prefix, "log", newest, ".json")))
+    assert replayed < 3
+    assert _dump(reopened.materialize() / "gate.db") == _dump(live)
+
+
+class _RepeatingLister:
+    """An S3 client listing two keys a page, each page after the first starting again with the key the page before it
+    ended on, as some S3-compatible stores do."""
+
+    def __init__(self, client: object) -> None:
+        self._client = client
+        self._ended_on: dict[str, dict] = {}
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._client, name)
+
+    def list_objects_v2(self, **kwargs: object) -> dict:
+        again = self._ended_on.pop(str(kwargs.get("ContinuationToken", "")), None)
+        page = self._client.list_objects_v2(**({"MaxKeys": 2} | kwargs))
+        contents = page.get("Contents", [])
+        if page.get("IsTruncated") and contents:
+            self._ended_on[page["NextContinuationToken"]] = contents[-1]
+        if again is not None:
+            page["Contents"] = [again, *contents]
+        return page
+
+    def get_paginator(self, name: str) -> object:
+        lister = self
+
+        class Pages:
+            def paginate(self, **kwargs: object) -> Iterator[dict]:
+                token: dict[str, str] = {}
+                while True:
+                    page = lister.list_objects_v2(**kwargs, **token)
+                    yield page
+                    if not page.get("IsTruncated"):
+                        return
+                    token = {"ContinuationToken": page["NextContinuationToken"]}
+
+        return Pages()
+
+
+def test_a_world_listed_with_a_key_twice_reads_back_whole(client: object) -> None:
+    """Class: records fail whenever the S3 store lists a key more than once across ``list_objects_v2`` pages: the
+    log's replay read the repeated entry as a gap. `_keys` keeps one entry a key, so the log, the snapshots and
+    ``initialized`` read as a store that lists each key once."""
+    records = _records(client)
+    world, key, *_ = _expert_world(records)
+    for index in range(3):
+        world.login(key).scopes.create(parent=sp.ROOT, path=f"page-{index}", reason="fill the log past a page")
+    live = records.materialize() / "gate.db"
+    world.close()
+    repeating = sp.S3Records(bucket=BUCKET, prefix=PREFIX, client=_RepeatingLister(client))
+    pages = _RepeatingLister(client).get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=f"{PREFIX}/log/")
+    listed = [item["Key"] for page in pages for item in page.get("Contents", [])]
+    assert len(listed) > len(set(listed)), "the stand-in lists no key twice"
+    assert repeating._keys("log") == records._keys("log") == sorted(set(listed))
+    assert repeating.initialized()
+    assert _dump(repeating.materialize() / "gate.db") == _dump(live)
+
+
+class _NoSerialize(sqlite3.Connection):
+    """A connection as RHEL 9's SQLite 3.34.1 builds it: no ``SQLITE_ENABLE_DESERIALIZE``, so no ``serialize``."""
+
+    @property
+    def serialize(self):  # type: ignore[override]
+        raise AttributeError("'sqlite3.Connection' object has no attribute 'serialize'")
+
+
+@pytest.fixture
+def without_serialize(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = sqlite3.connect
+    monkeypatch.setattr(_s3.sqlite3, "connect", lambda *args, **kwargs: connect(*args, **{"factory": _NoSerialize, **kwargs}))
+
+
+def _reopened_both_ways(image: bytes, folder: Path) -> list[tuple[str, list[str]]]:
+    """``image`` written alone into fresh folders, opened read-only and read-write: its seq and its whole dump."""
+    seen = []
+    for name, uri in (("ro", "file:{}?mode=ro"), ("rw", "file:{}")):
+        (folder / name).mkdir()
+        path = folder / name / "gate.db"
+        path.write_bytes(image)
+        with closing(sqlite3.connect(uri.format(path), uri=True)) as connection:
+            assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            seq = connection.execute("SELECT value FROM meta WHERE key = 's3_seq'").fetchone()[0]
+            seen.append((seq, list(connection.iterdump())))
+    return seen
+
+
+def test_an_image_holds_uncheckpointed_wal_writes_without_serialize(tmp_path: Path, without_serialize: None) -> None:
+    database = tmp_path / "live" / "gate.db"
+    database.parent.mkdir()
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+        writer.execute("INSERT INTO meta VALUES ('s3_seq', '41')")
+        writer.execute("CREATE TABLE rows (n INTEGER)")
+        writer.executemany("INSERT INTO rows VALUES (?)", [(n,) for n in range(300)])
+        writer.commit()
+        assert database.with_name("gate.db-wal").stat().st_size > 0
+        image, seq = _s3._image(database)
+        expected = list(writer.iterdump())
+    assert seq == 41
+    assert _reopened_both_ways(image, tmp_path) == [("41", expected), ("41", expected)]
+
+
+def test_a_snapshot_folds_and_reopens_without_serialize(
+    client: object, monkeypatch: pytest.MonkeyPatch, without_serialize: None, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(_s3, "CHECKPOINT_EVERY", 3)
+    records = _records(client)
+    world, key, *_ = _expert_world(records)
+    operator = world.login(key)
+    for index in range(4):
+        operator.scopes.create(parent=sp.ROOT, path=f"fold-{index}", reason="fill the log")
+    live = records.materialize() / "gate.db"
+    newest = records._keys("snapshot")[-1]
+    image = records._get(newest)
+    world.close()
+    assert _s3._seq_of(newest) > 0
+    assert [seq for seq, _ in _reopened_both_ways(image, tmp_path)] == [str(_s3._seq_of(newest))] * 2
+    assert _dump(_records(client).materialize() / "gate.db") == _dump(live)
+
+
+def test_instance_content_reads_back_from_the_bucket(client: object) -> None:
+    records = _records(client)
+    created = sp.init_gate(records, operator="avery")
+    with sp.open(records) as world:
+        operator = world.login(created.credential)
+        operator.ensure_kind(sp.KindManifest(kind="definition", family="document-payload"))
+        born = operator.instances.ensure(
+            scope=sp.ROOT, kind="definition", name="welcome", content={"body": "Grüße, 世界"}, reason="one blob"
+        )
+    with sp.open(_records(client)) as world:
+        content = world.login(created.credential).instances.select(born).content()
+    assert content == {"body": "Grüße, 世界"}
+
+
+def test_an_expert_with_one_label_can_act_on_its_decisions() -> None:
+    """`actionable_by_viewer` asks at the decision's own scope, so a grant at one label counts there."""
+    with sp.local.sandbox(operator="avery") as world:
+        operator = world.login()
+        helpdesk = operator.scopes.create(parent=sp.ROOT, path="helpdesk", reason="Helpdesk's inbox")
+        refunds = operator.scopes.create(parent=helpdesk, path="refunds", reason="one label")
+        billing = operator.scopes.create(parent=helpdesk, path="billing", reason="another label")
+        expert = world.login(
+            operator.actors.add(
+                name="lee-editor",
+                kind="human",
+                grants=[sp.Grant(act="runs.interrupt", scope_id=refunds.id, effect="perform")],
+                reason="decides refunds items",
+            ).credential
+        )
+        for scope, item in ((refunds, "item-refunds"), (billing, "item-billing")):
+            operator.interrupts.park(
+                kind="member_flag", prompt=item, options=["add", "dismiss"], payload={"item": item},
+                response_key=item, scope=scope, reason="an item waits",
+            )
+        mine = expert.query(RecordFilter(record="decision", status="pending", actionable_by_viewer=True))
+        assert [row.subject for row in mine.records] == ["item-refunds"]
+        assert mine.count == 1
+        assert [item.subject for item in expert.pending()] == ["item-refunds"]

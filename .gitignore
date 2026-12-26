@@ -1,0 +1,13 @@
+.venv/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+.sp/
+.env
+.DS_Store
+.claude/settings.local.json
+.claude/launch.json
+tmp/
+node_modules/
+studio/dist/
+studio/dev/shots/

@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root=$(git rev-parse --show-toplevel)
+
+export PATH="$HOME/.local/bin:$PATH"
+
+if ! command -v uv >/dev/null 2>&1; then
+    echo "[setup] Installing uv"
+    curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL="$HOME/.local/bin" sh
+fi
+
+node_is_compatible=false
+if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && command -v npx >/dev/null 2>&1; then
+    node_is_compatible=$(node -e '
+        const [major, minor] = process.versions.node.split(".").map(Number);
+        process.stdout.write(String(
+            (major === 20 && minor >= 19) ||
+            (major === 22 && minor >= 12) ||
+            major > 22
+        ));
+    ')
+fi
+
+if [ "$node_is_compatible" != true ]; then
+    node_version=22.22.0
+    node_dir="$HOME/.local/share/node-v$node_version-linux-x64"
+    echo "[setup] Installing Node.js $node_version"
+    mkdir -p "$HOME/.local/share" "$HOME/.local/bin"
+    archive=$(mktemp)
+    trap 'rm -f "$archive"' EXIT
+    curl -LsSf "https://nodejs.org/dist/v$node_version/node-v$node_version-linux-x64.tar.xz" -o "$archive"
+    rm -rf "$node_dir"
+    tar -xJf "$archive" -C "$HOME/.local/share"
+    for executable in node npm npx corepack; do
+        ln -sfn "$node_dir/bin/$executable" "$HOME/.local/bin/$executable"
+    done
+    rm -f "$archive"
+    trap - EXIT
+    hash -r
+fi
+
+echo "[setup] Installing the locked Python environment"
+uv python install 3.13
+uv sync --frozen --python 3.13
+
+echo "[setup] Installing the locked Studio environment and Chromium"
+npm ci --prefix "$repo_root/studio"
+(
+    cd "$repo_root/studio"
+    npx playwright install --with-deps chromium
+)
+
+echo "[setup] Complete"

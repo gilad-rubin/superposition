@@ -1,0 +1,196 @@
+/*
+ * The two-source token theme (PRD 0014, fidelity contract clause 1) — v2:
+ * the visual language moves from the lab's monochrome defaults to the
+ * aui dashboard system (aui:RULES.md + references/ai-template
+ * globals.css), cited as aui:<source>. Structure still comes from the
+ * flywheel mock, cited as mock:<line>.
+ *
+ * Every token names its origin. Diffable against both sources.
+ */
+
+:root {
+  /* ---------------- visual language: surfaces & ink ----------------------
+     aui semantic layering (aui:globals.css light): the PAGE carries the
+     weak wash, surfaces stay white — depth comes from the layer step, not
+     from heavier borders. Ink is the softened strong-950, never pure black. */
+  --background: #f7f7f8;            /* aui:globals.css — bg-weak-50 page wash */
+  --foreground: #171717;            /* aui:globals.css — text-strong-950 */
+  --card: #ffffff;                  /* aui:globals.css — bg-white-0 */
+  --card-foreground: #171717;
+  --popover: #ffffff;
+  --popover-foreground: #171717;
+  --secondary: #f1f1f3;             /* hover/nav wash — one step below white */
+  --secondary-foreground: #171717;
+  --muted: #f1f1f3;
+  --muted-foreground: #5c5c5c;      /* aui:globals.css — text-sub-600 (anti-gray-wash) */
+  --soft-foreground: #a3a3a3;       /* aui:globals.css — text-soft-400 (placeholders, crumbs) */
+  --accent: #f1f1f3;
+  --accent-foreground: #171717;
+
+  /* ---------------- visual language: the aui blue --------------------
+     One strong brand color against the neutral field (aui:RULES.md §Contrast —
+     pale palettes wash out). Ramp: base 500, hover 600 (light) / 400 (dark),
+     alpha-10 soft fill, alpha-24 focus ring (aui:globals.css alpha overlays). */
+  --primary: #335cff;               /* aui:globals.css — primary-base */
+  --primary-foreground: #ffffff;
+  --primary-hover: #2547d0;         /* aui:globals.css — primary-darker */
+  --primary-soft: rgb(71 108 255 / 0.10);   /* aui:globals.css — primary-alpha-10 */
+  --primary-ring: rgb(71 108 255 / 0.24);   /* aui:globals.css — blue-alpha-24 */
+  --destructive: #fb3748;           /* aui:globals.css — error-base */
+  --destructive-foreground: #ffffff;
+
+  /* hd ADR 0002 (globals.css:41-46): --border/--input ARE the foreground
+     ink — diluted at the use site (hairline 12%, well 7%, strong 30%).
+     aui's hairline is the same recipe: rgba(23,23,23,.08) (aui:globals.css
+     shadow-gray-shadow). */
+  --border: #171717;
+  --input: #171717;
+  --ring: #335cff;
+  --radius: 10px;                   /* control radius (aui: rounded-10) */
+
+  /* ---------------- visual language: badge hue system --------------------
+     The mock's pill roles re-hued to the aui status ramp
+     (aui:globals.css): surface = lighter-50, text = base-500,
+     text-strong = dark-950, border = light-200. */
+  --badge-gray-surface: #f7f7f7;
+  --badge-gray-text: #5c5c5c;
+  --badge-gray-text-strong: #171717;
+  --badge-gray-border: #ebebeb;
+  --badge-blue-surface: #ebf1ff;    /* aui information-lighter */
+  --badge-blue-text: #335cff;       /* aui information-base */
+  --badge-blue-text-strong: #122368;/* aui information-dark */
+  --badge-blue-border: #c0d5ff;     /* aui information-light */
+  --badge-orange-surface: #fff3eb;  /* aui warning-lighter */
+  --badge-orange-text: #fa7319;     /* aui warning-base */
+  --badge-orange-text-strong: #71330a;
+  --badge-orange-border: #ffd9c0;
+  --badge-red-surface: #ffebec;     /* aui error-lighter */
+  --badge-red-text: #fb3748;        /* aui error-base */
+  --badge-red-text-strong: #681219;
+  --badge-red-border: #ffc0c5;
+  --badge-green-surface: #e0faec;   /* aui success-lighter */
+  --badge-green-text: #1fc16b;      /* aui success-base */
+  --badge-green-text-strong: #0b4627;
+  --badge-green-border: #c2f5da;
+  --badge-purple-surface: #efebff;  /* aui feature-lighter */
+  --badge-purple-text: #7d52f4;     /* aui feature-base */
+  --badge-purple-text-strong: #351a75;
+  --badge-purple-border: #cac0ff;
+
+  /* ---------------- visual language: type scale (hd:tokens.gen.css) ------ */
+  --type-font-sans: "InterVariable", ui-sans-serif, system-ui, sans-serif;
+  --type-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --type-title: 20px;          /* page titles step up (aui title h6 20/28) */
+  --type-title-lh: 28px;
+  --type-title-ls: -0.015em;
+  --type-title-fw: 600;
+  --type-label: 14px;
+  --type-label-lh: 20px;
+  --type-label-ls: -0.006em;
+  --type-label-fw: 500;
+  --type-paragraph: 14px;
+  --type-paragraph-lh: 20px;
+  --type-paragraph-ls: -0.006em;
+  --type-paragraph-fw: 400;
+  --type-caption: 12px;
+  --type-caption-lh: 16px;
+  --type-caption-ls: 0em;
+  --type-caption-fw: 400;
+  --type-micro: 11px;
+  --type-micro-lh: 12px;
+  --type-micro-ls: 0.02em;
+  --type-micro-fw: 500;
+
+  /* ---------------- structure: layout grid ------------------------------- */
+  --app-max-w: 1280px;         /* aui:kit/grid.tsx Container cap */
+  --sidebar-w: 264px;          /* aui:kit/grid.tsx Sidebar 272, tightened */
+  --screen-pad-x: 22px;
+  --screen-pad-top: 22px;
+  --screen-pad-bottom: 28px;
+  --grid-gap: 12px;
+  --card-min-w: 300px;
+  --card-min-w-sm: 240px;
+  --kpi-min-w: 250px;
+
+  /* ---------------- structure: shape vocabulary -------------------------- */
+  --radius-card: 16px;         /* aui blocks rounded-2xl cards */
+  --radius-modal: 20px;        /* aui:kit Card rounded-20 for modals/drawers */
+  --radius-control: 8px;
+  --radius-pill: 20px;
+  --radius-field: 10px;
+  --card-pad: 20px;            /* aui:kit Card md padding (p-5) */
+
+  /* ---------------- structure: motion + depth ---------------------------- */
+  --ease: cubic-bezier(0.23, 1, 0.32, 1); /* emil strong ease-out */
+  /* aui hairline-first elevation (aui:globals.css shadows): rings and
+     3–6% blacks do the work; heavy drops are a defect (aui:DESIGN.md §Elevation). */
+  --shadow-xs: 0 1px 2px 0 #0a0d1408;            /* aui shadow-regular-xs */
+  --shadow-sm: 0 2px 4px #1b1c1d0a;              /* aui shadow-regular-sm */
+  --shadow-md: 0 16px 32px -12px #0e121b1a;      /* aui shadow-regular-md */
+  --shadow-hover: 0 1px 2px rgb(10 13 20 / 0.04), 0 6px 16px -4px rgb(10 13 20 / 0.08);
+  --shadow-pop: 0 4px 10px rgba(0, 0, 0, 0.08), 0 16px 40px rgba(0, 0, 0, 0.16);
+}
+
+.dark {
+  /* visual language: aui dark inversion (aui:globals.css .dark) —
+     surfaces step UP from the page, hairlines become #262626-grade rings. */
+  --background: #0e0e10;
+  --foreground: #ececee;
+  --card: #17171a;
+  --card-foreground: #ececee;
+  --popover: #17171a;
+  --popover-foreground: #ececee;
+  --secondary: #1e1e23;
+  --secondary-foreground: #ececee;
+  --muted: #1e1e23;
+  --muted-foreground: #a3a3a3;
+  --soft-foreground: #7b7b7b;
+  --accent: #232328;
+  --accent-foreground: #ececee;
+
+  --primary: #335cff;               /* aui keeps base blue filled in dark */
+  --primary-foreground: #ffffff;
+  --primary-hover: #476cff;         /* dark hover steps to the 400 stop */
+  --primary-soft: rgb(71 108 255 / 0.16);   /* aui dark alpha-16 */
+  --primary-ring: rgb(71 108 255 / 0.32);
+  --destructive: #fc6875;
+  --destructive-foreground: #ffffff;
+
+  --border: #ececee;
+  --input: #ececee;
+  --ring: #476cff;
+
+  /* dark badge hues: surface = alpha-16 wash of the hue, text = 400 stop,
+     text-strong = light-200, border = alpha-24 (aui:globals.css dark tiers) */
+  --badge-gray-surface: rgb(255 255 255 / 0.10);
+  --badge-gray-text: #a3a3a3;
+  --badge-gray-text-strong: #ececee;
+  --badge-gray-border: rgb(255 255 255 / 0.14);
+  --badge-blue-surface: rgb(71 108 255 / 0.16);
+  --badge-blue-text: #6b8afd;
+  --badge-blue-text-strong: #c0d5ff;
+  --badge-blue-border: rgb(71 108 255 / 0.24);
+  --badge-orange-surface: rgb(250 115 25 / 0.16);
+  --badge-orange-text: #fb923c;
+  --badge-orange-text-strong: #ffd9c0;
+  --badge-orange-border: rgb(250 115 25 / 0.24);
+  --badge-red-surface: rgb(251 55 72 / 0.16);
+  --badge-red-text: #fc6b7a;
+  --badge-red-text-strong: #ffc0c5;
+  --badge-red-border: rgb(251 55 72 / 0.24);
+  --badge-green-surface: rgb(31 193 107 / 0.16);
+  --badge-green-text: #3ecf8e;
+  --badge-green-text-strong: #c2f5da;
+  --badge-green-border: rgb(31 193 107 / 0.24);
+  --badge-purple-surface: rgb(125 82 244 / 0.16);
+  --badge-purple-text: #a78bfa;
+  --badge-purple-text-strong: #cac0ff;
+  --badge-purple-border: rgb(125 82 244 / 0.24);
+
+  /* dark elevation: drops are invisible on dark — depth is the surface step
+     plus low, wide blacks (aui:DESIGN.md §Elevation dark rule) */
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.50);
+  --shadow-sm: 0 2px 6px 0 rgb(0 0 0 / 0.45);
+  --shadow-md: 0 16px 36px -12px rgb(0 0 0 / 0.60);
+  --shadow-hover: 0 1px 2px rgb(0 0 0 / 0.50), 0 8px 20px -4px rgb(0 0 0 / 0.50);
+}

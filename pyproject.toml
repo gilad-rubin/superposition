@@ -1,0 +1,72 @@
+[project]
+name = "superposition-sp"
+version = "0.1.0"
+description = "The record-and-authority layer for AI systems"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Gilad Rubin" }]
+requires-python = ">=3.11"
+# The record-and-authority core: the Gate, its store and the client. What only
+# some uses need is an extra, so a host installs no tracing stack to keep
+# decisions (`import sp` and `sp.open` run on these five alone).
+dependencies = [
+    "fastapi>=0.116,<1",
+    "httpx>=0.28,<1",
+    "joserfc>=1.0,<2",
+    "opentelemetry-api>=1.35,<2",
+    "uvicorn>=0.35,<1",
+]
+
+[project.optional-dependencies]
+# The runnable engine (`sp.engine`): configure, explore and replay a hypster space on hypergraph.
+engine = ["hypergraph-ai", "hyperrules", "hypster"]
+# Traces in Phoenix, and the in-process worlds that stamp them (`sp.bridge`, `sp.local`).
+phoenix = [
+    "arize-phoenix>=19.10,<20",
+    "openai-agents>=0.18,<0.19",
+    "opentelemetry-exporter-otlp-proto-http>=1.35,<2",
+    "opentelemetry-sdk>=1.35,<2",
+]
+# Records in a bucket (`sp.S3Records`): any S3 that honors If-None-Match on create.
+s3 = ["boto3>=1.35,<2"]
+# The handbook demo under projects/.
+demo = ["pypdf>=5.9,<6", "pyyaml>=6,<7"]
+
+[project.urls]
+Repository = "https://github.com/gilad-rubin/superposition"
+Issues = "https://github.com/gilad-rubin/superposition/issues"
+
+[project.scripts]
+sp = "sp._cli.main:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4,<9",
+    "pytest-xdist>=3.8,<4",
+    "hypernote",
+    "moto[s3]>=5.1,<6",
+    "superposition-sp[engine,phoenix,s3,demo]",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sp", "projects"]
+
+[tool.uv.sources]
+hypster = { git = "https://github.com/gilad-rubin/hypster.git" }
+hypergraph-ai = { git = "https://github.com/gilad-rubin/hypergraph.git" }
+hyperrules = { git = "https://github.com/gilad-rubin/hyperrules.git" }
+hypernote = { git = "https://github.com/gilad-rubin/hypernote.git" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -n auto --dist loadscope"
+markers = [
+    "unit: pure logic with no service or filesystem machinery",
+    "integration: public API against an in-process Gate world",
+    "acceptance: retained physical service or subprocess witness",
+]

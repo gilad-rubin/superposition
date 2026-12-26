@@ -1,0 +1,228 @@
+{
+  "answer": {
+    "spans": [
+      {
+        "attributes": {
+          "input.mime_type": "application/json",
+          "input.value": "{\"end_user_id\": \"recorded-user\", \"question\": \"What service credit amount is specified?\"}",
+          "output.mime_type": "text/plain",
+          "output.value": "Service credit 5 USD/seat by EOD.",
+          "sp.composed_from": [
+            "system_prompt"
+          ],
+          "sp.content": [
+            "sp://manifest/d78609c9f40de3f8ace3aeb3fe893a617581cc87109e15f4737d915f8825f482",
+            "sp://manifest/9be5d73b7722b70988b02bd9ef1f9e0ac3651bd3d450a4248b77758416f77e24"
+          ],
+          "sp.end_user_id": "recorded-user",
+          "sp.model_provider": "tests.test_slice4.BoundaryModelProvider",
+          "sp.resolution": "sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031"
+        },
+        "id": "101f4132a562e954",
+        "name": "handbook-agent.result",
+        "parent_id": "b4ed6ff6b6175184"
+      },
+      {
+        "attributes": {
+          "input.mime_type": "application/json",
+          "input.value": "{\"end_user_id\": \"recorded-user\", \"question\": \"What service credit amount is specified?\"}",
+          "sp.composed_from": [
+            "system_prompt"
+          ],
+          "sp.content": [
+            "sp://manifest/d78609c9f40de3f8ace3aeb3fe893a617581cc87109e15f4737d915f8825f482",
+            "sp://manifest/9be5d73b7722b70988b02bd9ef1f9e0ac3651bd3d450a4248b77758416f77e24"
+          ],
+          "sp.end_user_id": "recorded-user",
+          "sp.model_provider": "tests.test_slice4.BoundaryModelProvider",
+          "sp.resolution": "sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031"
+        },
+        "id": "5823ce84c7d56141",
+        "name": "handbook-agent.agent",
+        "parent_id": "b4ed6ff6b6175184"
+      },
+      {
+        "attributes": {
+          "input.mime_type": "application/json",
+          "input.value": "{\"end_user_id\": \"recorded-user\", \"question\": \"What service credit amount is specified?\"}",
+          "sp.composed_from": [
+            "system_prompt"
+          ],
+          "sp.content": [
+            "sp://manifest/d78609c9f40de3f8ace3aeb3fe893a617581cc87109e15f4737d915f8825f482",
+            "sp://manifest/9be5d73b7722b70988b02bd9ef1f9e0ac3651bd3d450a4248b77758416f77e24"
+          ],
+          "sp.end_user_id": "recorded-user",
+          "sp.model_provider": "tests.test_slice4.BoundaryModelProvider",
+          "sp.resolution": "sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031"
+        },
+        "id": "b4ed6ff6b6175184",
+        "name": "handbook-agent.run",
+        "parent_id": null
+      },
+      {
+        "attributes": {
+          "input.mime_type": "application/json",
+          "input.value": "{\"query\": \"Goodwill waiver incident review\"}",
+          "output.mime_type": "text/plain",
+          "output.value": "Source: Support Ops - SLA credits and escalation, page 1\nDocument id: sp://document/328f957e4ee5416b9fef8dc77480b582\nStation: Ops\nEvidence:\nThe runbook specifies Service credit 5 USD/seat by EOD for a missed target.",
+          "sp.composed_from": [
+            "system_prompt"
+          ],
+          "sp.content": [
+            "sp://manifest/d78609c9f40de3f8ace3aeb3fe893a617581cc87109e15f4737d915f8825f482",
+            "sp://manifest/9be5d73b7722b70988b02bd9ef1f9e0ac3651bd3d450a4248b77758416f77e24"
+          ],
+          "sp.end_user_id": "recorded-user",
+          "sp.model_provider": "tests.test_slice4.BoundaryModelProvider",
+          "sp.resolution": "sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031"
+        },
+        "id": "fc29ec1e750497e9",
+        "name": "search_handbook_kb",
+        "parent_id": "5823ce84c7d56141"
+      }
+    ],
+    "trace_id": "105c63e24b9a7d1007dbd5f2e8acecce"
+  },
+  "evaluation": {
+    "spans": [
+      {
+        "attributes": {
+          "input.mime_type": "application/json",
+          "input.value": "{\"case_ids\": [\"sp://golden/398163a8f2984ac7a20e82913d0e7e66\"], \"metrics\": [\"correctness\"]}",
+          "sp.content": [
+            "sp://manifest/7dffeb174b80f4e0211d2ea97be81908215e54ee1405af5cc9e20efb55b24bdc"
+          ],
+          "sp.judge-resolution": "sp://manifest/60482fff48efbbeabe57565587c4c8640985735d480ed051954f30193dde658c",
+          "sp.resolution": "sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031"
+        },
+        "id": "6b5071c5548ff2e5",
+        "name": "handbook-agent.evaluation",
+        "parent_id": null
+      },
+      {
+        "attributes": {
+          "input.mime_type": "application/json",
+          "input.value": "{\"golden_id\": \"sp://golden/398163a8f2984ac7a20e82913d0e7e66\"}",
+          "sp.content": [
+            "sp://manifest/7dffeb174b80f4e0211d2ea97be81908215e54ee1405af5cc9e20efb55b24bdc"
+          ],
+          "sp.evaluation.case": "{\"actual_answer\":\"Service credit 5 USD/seat by EOD.\",\"answer_content\":[\"sp://manifest/d78609c9f40de3f8ace3aeb3fe893a617581cc87109e15f4737d915f8825f482\",\"sp://manifest/9be5d73b7722b70988b02bd9ef1f9e0ac3651bd3d450a4248b77758416f77e24\"],\"answer_trace_id\":\"2b4a3487a9c9bd9089f30e808bbd592b\",\"expected_answer\":\"Service credit 5 USD/seat by EOD.\",\"golden_id\":\"sp://golden/398163a8f2984ac7a20e82913d0e7e66\",\"metrics\":[{\"explanation\":\"actual answer exactly equals the expected answer\",\"metric\":\"correctness\",\"passed\":true}],\"population\":\"curated\",\"question\":\"What service credit amount is specified?\",\"target_resolution\":\"sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031\"}",
+          "sp.judge-resolution": "sp://manifest/60482fff48efbbeabe57565587c4c8640985735d480ed051954f30193dde658c",
+          "sp.resolution": "sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031"
+        },
+        "id": "ad6d9d5e1fdbbfeb",
+        "name": "handbook-agent.evaluation.case",
+        "parent_id": "6b5071c5548ff2e5"
+      },
+      {
+        "attributes": {
+          "input.mime_type": "application/json",
+          "input.value": "{\"judge_resolution\": \"sp://manifest/60482fff48efbbeabe57565587c4c8640985735d480ed051954f30193dde658c\", \"resolution\": \"sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031\", \"test_set_version\": \"sp://manifest/7dffeb174b80f4e0211d2ea97be81908215e54ee1405af5cc9e20efb55b24bdc\"}",
+          "sp.content": [
+            "sp://manifest/7dffeb174b80f4e0211d2ea97be81908215e54ee1405af5cc9e20efb55b24bdc"
+          ],
+          "sp.evaluation.aggregate": "[{\"case_ids\":[\"sp://golden/398163a8f2984ac7a20e82913d0e7e66\"],\"metric\":\"correctness\",\"pass_rate\":1.0,\"passed\":1,\"total\":1}]",
+          "sp.evaluation.cases": "[{\"actual_answer\":\"Service credit 5 USD/seat by EOD.\",\"answer_content\":[\"sp://manifest/d78609c9f40de3f8ace3aeb3fe893a617581cc87109e15f4737d915f8825f482\",\"sp://manifest/9be5d73b7722b70988b02bd9ef1f9e0ac3651bd3d450a4248b77758416f77e24\"],\"answer_trace_id\":\"2b4a3487a9c9bd9089f30e808bbd592b\",\"expected_answer\":\"Service credit 5 USD/seat by EOD.\",\"golden_id\":\"sp://golden/398163a8f2984ac7a20e82913d0e7e66\",\"metrics\":[{\"explanation\":\"actual answer exactly equals the expected answer\",\"metric\":\"correctness\",\"passed\":true}],\"population\":\"curated\",\"question\":\"What service credit amount is specified?\",\"target_resolution\":\"sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031\"}]",
+          "sp.judge-resolution": "sp://manifest/60482fff48efbbeabe57565587c4c8640985735d480ed051954f30193dde658c",
+          "sp.resolution": "sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031"
+        },
+        "id": "e054d9d89b7313d8",
+        "name": "handbook-agent.evaluation.result",
+        "parent_id": "6b5071c5548ff2e5"
+      }
+    ],
+    "trace_id": "86b242a14f9f5a80f2b36a306a900ae2"
+  },
+  "evaluation_answer": {
+    "spans": [
+      {
+        "attributes": {
+          "input.mime_type": "application/json",
+          "input.value": "{\"end_user_id\": \"evaluation:sp://golden/398163a8f2984ac7a20e82913d0e7e66\", \"question\": \"What service credit amount is specified?\"}",
+          "sp.composed_from": [
+            "system_prompt"
+          ],
+          "sp.content": [
+            "sp://manifest/d78609c9f40de3f8ace3aeb3fe893a617581cc87109e15f4737d915f8825f482",
+            "sp://manifest/9be5d73b7722b70988b02bd9ef1f9e0ac3651bd3d450a4248b77758416f77e24"
+          ],
+          "sp.end_user_id": "evaluation:sp://golden/398163a8f2984ac7a20e82913d0e7e66",
+          "sp.model_provider": "tests.test_slice4.BoundaryModelProvider",
+          "sp.resolution": "sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031"
+        },
+        "id": "3b124114901fa38d",
+        "name": "handbook-agent.run",
+        "parent_id": null
+      },
+      {
+        "attributes": {
+          "input.mime_type": "application/json",
+          "input.value": "{\"end_user_id\": \"evaluation:sp://golden/398163a8f2984ac7a20e82913d0e7e66\", \"question\": \"What service credit amount is specified?\"}",
+          "output.mime_type": "text/plain",
+          "output.value": "Service credit 5 USD/seat by EOD.",
+          "sp.composed_from": [
+            "system_prompt"
+          ],
+          "sp.content": [
+            "sp://manifest/d78609c9f40de3f8ace3aeb3fe893a617581cc87109e15f4737d915f8825f482",
+            "sp://manifest/9be5d73b7722b70988b02bd9ef1f9e0ac3651bd3d450a4248b77758416f77e24"
+          ],
+          "sp.end_user_id": "evaluation:sp://golden/398163a8f2984ac7a20e82913d0e7e66",
+          "sp.model_provider": "tests.test_slice4.BoundaryModelProvider",
+          "sp.resolution": "sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031"
+        },
+        "id": "3fc217cfd54e41d0",
+        "name": "handbook-agent.result",
+        "parent_id": "3b124114901fa38d"
+      },
+      {
+        "attributes": {
+          "input.mime_type": "application/json",
+          "input.value": "{\"end_user_id\": \"evaluation:sp://golden/398163a8f2984ac7a20e82913d0e7e66\", \"question\": \"What service credit amount is specified?\"}",
+          "sp.composed_from": [
+            "system_prompt"
+          ],
+          "sp.content": [
+            "sp://manifest/d78609c9f40de3f8ace3aeb3fe893a617581cc87109e15f4737d915f8825f482",
+            "sp://manifest/9be5d73b7722b70988b02bd9ef1f9e0ac3651bd3d450a4248b77758416f77e24"
+          ],
+          "sp.end_user_id": "evaluation:sp://golden/398163a8f2984ac7a20e82913d0e7e66",
+          "sp.model_provider": "tests.test_slice4.BoundaryModelProvider",
+          "sp.resolution": "sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031"
+        },
+        "id": "afc8e67883ff6612",
+        "name": "handbook-agent.agent",
+        "parent_id": "3b124114901fa38d"
+      },
+      {
+        "attributes": {
+          "input.mime_type": "application/json",
+          "input.value": "{\"query\": \"Goodwill waiver incident review\"}",
+          "output.mime_type": "text/plain",
+          "output.value": "Source: Support Ops - SLA credits and escalation, page 1\nDocument id: sp://document/328f957e4ee5416b9fef8dc77480b582\nStation: Ops\nEvidence:\nThe runbook specifies Service credit 5 USD/seat by EOD for a missed target.",
+          "sp.composed_from": [
+            "system_prompt"
+          ],
+          "sp.content": [
+            "sp://manifest/d78609c9f40de3f8ace3aeb3fe893a617581cc87109e15f4737d915f8825f482",
+            "sp://manifest/9be5d73b7722b70988b02bd9ef1f9e0ac3651bd3d450a4248b77758416f77e24"
+          ],
+          "sp.end_user_id": "evaluation:sp://golden/398163a8f2984ac7a20e82913d0e7e66",
+          "sp.model_provider": "tests.test_slice4.BoundaryModelProvider",
+          "sp.resolution": "sp://manifest/bd4bc03eabb0919aa68231387c7bbd116db7dcd7d2724cf9a7c3388bbe69a031"
+        },
+        "id": "b77837f8f7fee7e5",
+        "name": "search_handbook_kb",
+        "parent_id": "afc8e67883ff6612"
+      }
+    ],
+    "trace_id": "2b4a3487a9c9bd9089f30e808bbd592b"
+  },
+  "provenance": {
+    "captured_at": "2026-12-26",
+    "captured_from": "real local arize-phoenix",
+    "project": "superposition-recording-capture",
+    "regenerate": "uv run python tests/recordings/regenerate.py"
+  }
+}
