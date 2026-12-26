@@ -34,6 +34,9 @@ pip install "superposition-py[engine]>=0.1.0b2"
 Keep the `>=0.1.0b2`: it lets the installer pick a beta of Superposition without
 allowing prereleases of everything else.
 
+Upgrading from `0.1.0b1`? It cannot open a store created by `0.1.0b2`, so back up
+first: see [Upgrading a store](https://github.com/gilad-rubin/superposition/blob/main/docs/decisions.md#upgrading-a-store-from-010b1).
+
 The quickstart needs one extra: `engine` configures and runs the space. The
 sandbox itself, `sp.local.sandbox`, is in the core.
 
@@ -86,6 +89,17 @@ with sp.local.sandbox(operator="maya") as world:
     print(maya.instances.select("product-variant/support-desk").version.id)
 ```
 
+It prints the answer with the id of the exact configuration behind it, then the
+id of the version that Maya approved. The ids differ on every run:
+
+```text
+SLA breach? Offer 10 USD per seat. sp://manifest/30fec58e9acbe244ac0cb66c393d159d049454ee1aadb4c352dfb7ad4fde1935
+sp://manifest/d09d1f687d7b8ba1f9cc3a6c0939e98a09ccbce9af2f7427fd7a8957afc7e9a3
+```
+
+[Core concepts](https://github.com/gilad-rubin/superposition/blob/main/docs/core-concepts.md)
+explains the terms used here on one page.
+
 ## What each extra adds
 
 The core (`import sp`, the Gate and its store) needs only FastAPI, httpx,
@@ -137,7 +151,7 @@ These run from a checkout: see [Development](https://github.com/gilad-rubin/supe
   <http://127.0.0.1:8787/gate/dev-login>.
 - [`CONTEXT.md`](https://github.com/gilad-rubin/superposition/blob/main/CONTEXT.md): the vocabulary, one definition per term.
 - [`docs/decisions.md`](https://github.com/gilad-rubin/superposition/blob/main/docs/decisions.md): what was cut from the public API,
-  and what to use instead.
+  what to use instead, and how to upgrade a store.
 
 ### The full walkthrough
 

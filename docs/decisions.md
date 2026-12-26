@@ -52,6 +52,16 @@ What follows from it:
   optional: `sp.PhoenixBridge`, `sp.local.InMemoryBridge` and
   `sp.local.RecordedBridge`. Without it they raise an error that names it.
 
+### Upgrading a store from `0.1.0b1`
+
+`0.1.0b2` opens a store that `0.1.0b1` created. The other way round fails:
+`0.1.0b1` cannot open a store created by `0.1.0b2`, because that store no longer
+lists the acts that were cut. It stops with a `RuntimeError` that starts
+`incompatible store schema: native action policies are missing`.
+
+Treat the upgrade as one-way. Back up the data directory first, and upgrade every
+process that shares the records.
+
 ## 26 December 2026: an explicit `None` is not a pin
 
 Narrows ADR 0014.
