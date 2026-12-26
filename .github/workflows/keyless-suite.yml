@@ -78,6 +78,7 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps --only-shell chromium
+          npm run lint
       - run: uv run --frozen pytest -n 0 tests/test_studio_rendering.py
 
   distribution:

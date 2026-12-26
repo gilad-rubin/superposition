@@ -23,11 +23,11 @@ classifiers = [
 # some uses need is an extra, so a host installs no tracing stack to keep
 # decisions (`import sp` and `sp.open` run on these alone).
 dependencies = [
-    "anyio>=4.9,<5",
+    "anyio>=4.14.2,<5",
     "fastapi>=0.116,<1",
     "httpx>=0.28,<1",
-    "joserfc>=1.0,<2",
-    "opentelemetry-api>=1.35,<2",
+    "joserfc>=1.7.6,<2",
+    "opentelemetry-api>=1.45.2,<2",
     "pydantic>=2.12.3,<3",
     "starlette>=0.46,<2",
     "uvicorn>=0.35,<1",
@@ -59,9 +59,9 @@ sp = "sp._cli.main:main"
 
 [dependency-groups]
 # The handbook demo under projects/, which only a checkout has.
-demo = ["hyperrules", "pypdf>=5.9,<6", "pyyaml>=6,<7"]
+demo = ["hyperrules", "pypdf>=7.2,<8", "pyyaml>=6,<7"]
 dev = [
-    "pytest>=8.4,<9",
+    "pytest>=9.0.3,<10",
     "pytest-xdist>=3.8,<4",
     "hypernote",
     "moto[s3]>=5.1,<6",
@@ -83,12 +83,13 @@ packages = ["src/sp"]
 [tool.hatch.build.targets.sdist]
 only-include = ["src/sp"]
 
+[tool.uv]
+# What a checkout locks for: the patched soupsieve needs 3.11.5, and pywin32 has no PyPy wheels.
+environments = ["python_full_version >= '3.11.5' and platform_python_implementation == 'CPython'"]
+
+# Not on PyPI, and only the handbook demo uses it. This table never reaches the published metadata.
 [tool.uv.sources]
-hypster = { git = "https://github.com/gilad-rubin/hypster.git" }
-# Until hypergraph-py is on PyPI. This table never reaches the published metadata.
-hypergraph-py = { git = "https://github.com/gilad-rubin/hypergraph.git", rev = "f997bc28bf851f3734904cccf262aa1273e84499" }
 hyperrules = { git = "https://github.com/gilad-rubin/hyperrules.git" }
-hypernote = { git = "https://github.com/gilad-rubin/hypernote.git" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

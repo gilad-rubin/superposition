@@ -1,11 +1,9 @@
 """Install a built wheel the way a user does, and use it outside the checkout.
 
-python scripts/smoke_installed_wheel.py dist/*.whl [--engine-from-index]
+python scripts/smoke_installed_wheel.py dist/*.whl
 
 The core gets one clean environment and the README quickstart, with its extras,
-another. Until hypergraph-py is on PyPI the quickstart takes it from the
-revision in [tool.uv.sources]; --engine-from-index takes it from PyPI, as a
-user's install does, so a release cannot go out before it.
+another. Every dependency comes from PyPI, as in a user's install.
 """
 
 from __future__ import annotations
@@ -72,17 +70,13 @@ def quickstart() -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wheel", type=Path)
-    parser.add_argument("--engine-from-index", action="store_true")
     parser.add_argument("--python", default="3.11")
     options = parser.parse_args()
-    configuration = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    name = configuration["project"]["name"]
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    name = project["name"]
     wheel = options.wheel.resolve().as_uri()
 
     requirements = [f"{name}[engine,phoenix,s3] @ {wheel}"]
-    if not options.engine_from_index:
-        source = configuration["tool"]["uv"]["sources"]["hypergraph-py"]
-        requirements.append(f"hypergraph-py @ git+{source['git']}@{source['rev']}")
     with ThreadPoolExecutor() as pool:
         uses = [
             pool.submit(_use, [f"{name} @ {wheel}"], CORE, python=options.python),
