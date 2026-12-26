@@ -84,8 +84,8 @@ packages = ["src/sp"]
 only-include = ["src/sp"]
 
 [tool.uv]
-# The patched soupsieve needs 3.11.5, so the lockfile starts there; the published bound stays 3.11.
-environments = ["python_full_version >= '3.11.5'"]
+# What a checkout locks for: the patched soupsieve needs 3.11.5, and pywin32 has no PyPy wheels.
+environments = ["python_full_version >= '3.11.5' and platform_python_implementation == 'CPython'"]
 
 # Not on PyPI, and only the handbook demo uses it. This table never reaches the published metadata.
 [tool.uv.sources]
