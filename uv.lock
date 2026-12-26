@@ -1314,9 +1314,9 @@ wheels = [
 ]
 
 [[package]]
-name = "hypergraph-ai"
+name = "hypergraph-py"
 version = "0.2.0b1"
-source = { git = "https://github.com/gilad-rubin/hypergraph.git#42ae29e6c2fc933af30b22b90dbcb44156feb900" }
+source = { git = "https://github.com/gilad-rubin/hypergraph.git?rev=f997bc28bf851f3734904cccf262aa1273e84499#f997bc28bf851f3734904cccf262aa1273e84499" }
 dependencies = [
     { name = "networkx" },
     { name = "pydantic" },
@@ -4494,25 +4494,23 @@ wheels = [
 ]
 
 [[package]]
-name = "superposition-sp"
-version = "0.1.0"
+name = "superposition-py"
+version = "0.1.0b1"
 source = { editable = "." }
 dependencies = [
+    { name = "anyio" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "joserfc" },
     { name = "opentelemetry-api" },
+    { name = "pydantic" },
+    { name = "starlette" },
     { name = "uvicorn" },
 ]
 
 [package.optional-dependencies]
-demo = [
-    { name = "pypdf" },
-    { name = "pyyaml" },
-]
 engine = [
-    { name = "hypergraph-ai" },
-    { name = "hyperrules" },
+    { name = "hypergraph-py" },
     { name = "hypster" },
 ]
 phoenix = [
@@ -4526,41 +4524,58 @@ s3 = [
 ]
 
 [package.dev-dependencies]
+demo = [
+    { name = "hyperrules" },
+    { name = "pypdf" },
+    { name = "pyyaml" },
+]
 dev = [
     { name = "hypernote" },
+    { name = "hyperrules" },
     { name = "moto", extra = ["s3"] },
+    { name = "pypdf" },
     { name = "pytest" },
     { name = "pytest-xdist" },
-    { name = "superposition-sp", extra = ["demo", "engine", "phoenix", "s3"] },
+    { name = "pyyaml" },
+    { name = "superposition-py", extra = ["engine", "phoenix", "s3"] },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4.9,<5" },
+    { name = "arize-phoenix", marker = "python_full_version < '3.12' and extra == 'phoenix'", specifier = "<19.18" },
     { name = "arize-phoenix", marker = "extra == 'phoenix'", specifier = ">=19.10,<20" },
     { name = "boto3", marker = "extra == 's3'", specifier = ">=1.35,<2" },
     { name = "fastapi", specifier = ">=0.116,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
-    { name = "hypergraph-ai", marker = "extra == 'engine'", git = "https://github.com/gilad-rubin/hypergraph.git" },
-    { name = "hyperrules", marker = "extra == 'engine'", git = "https://github.com/gilad-rubin/hyperrules.git" },
+    { name = "hypergraph-py", marker = "extra == 'engine'", git = "https://github.com/gilad-rubin/hypergraph.git?rev=f997bc28bf851f3734904cccf262aa1273e84499" },
     { name = "hypster", marker = "extra == 'engine'", git = "https://github.com/gilad-rubin/hypster.git" },
     { name = "joserfc", specifier = ">=1.0,<2" },
     { name = "openai-agents", marker = "extra == 'phoenix'", specifier = ">=0.18,<0.19" },
     { name = "opentelemetry-api", specifier = ">=1.35,<2" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'phoenix'", specifier = ">=1.35,<2" },
     { name = "opentelemetry-sdk", marker = "extra == 'phoenix'", specifier = ">=1.35,<2" },
-    { name = "pypdf", marker = "extra == 'demo'", specifier = ">=5.9,<6" },
-    { name = "pyyaml", marker = "extra == 'demo'", specifier = ">=6,<7" },
+    { name = "pydantic", specifier = ">=2.12.3,<3" },
+    { name = "starlette", specifier = ">=0.46,<2" },
     { name = "uvicorn", specifier = ">=0.35,<1" },
 ]
-provides-extras = ["engine", "phoenix", "s3", "demo"]
+provides-extras = ["engine", "phoenix", "s3"]
 
 [package.metadata.requires-dev]
+demo = [
+    { name = "hyperrules", git = "https://github.com/gilad-rubin/hyperrules.git" },
+    { name = "pypdf", specifier = ">=5.9,<6" },
+    { name = "pyyaml", specifier = ">=6,<7" },
+]
 dev = [
     { name = "hypernote", git = "https://github.com/gilad-rubin/hypernote.git" },
+    { name = "hyperrules", git = "https://github.com/gilad-rubin/hyperrules.git" },
     { name = "moto", extras = ["s3"], specifier = ">=5.1,<6" },
+    { name = "pypdf", specifier = ">=5.9,<6" },
     { name = "pytest", specifier = ">=8.4,<9" },
     { name = "pytest-xdist", specifier = ">=3.8,<4" },
-    { name = "superposition-sp", extras = ["engine", "phoenix", "s3", "demo"] },
+    { name = "pyyaml", specifier = ">=6,<7" },
+    { name = "superposition-py", extras = ["engine", "phoenix", "s3"] },
 ]
 
 [[package]]

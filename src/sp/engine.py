@@ -33,7 +33,7 @@ from sp.records import Json, ParameterKind
 
 
 _MISSING_ADAPTER = (
-    "HypergraphAdapter is unavailable: install both hypergraph and hypster"
+    'HypergraphAdapter is unavailable: pip install "superposition-py[engine]"'
 )
 
 
