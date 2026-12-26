@@ -17,20 +17,22 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import boto3
+import httpx
 import pytest
 from botocore.exceptions import EndpointConnectionError, ReadTimeoutError
 from moto import mock_aws
 from test_reading import NAME, _approve, _make_live, _reads
 
 import sp
-from sp.gate import login_url
+from sp.gate import create_app, login_url
 from sp.records import RecordFilter
-from sp.store import GateStore, _s3
+from sp.store import GateRefusal, GateStore, _s3
 
 BUCKET = "workspace"
 PREFIX = "preprod/superposition"
@@ -351,6 +353,107 @@ def test_a_gate_that_cannot_read_the_log_refuses_rather_than_trust_an_old_key(cl
             session.scopes.list()
         bucket.down = False
         assert session.scopes.list()
+
+
+class _SlowToFail(_Unreachable):
+    """S3 that takes a while to fail each read, until it is back."""
+
+    def __init__(self, client: Any) -> None:
+        super().__init__(client)
+        self.failed: list[str] = []
+
+    def get_object(self, **kwargs: Any) -> Any:
+        if self.down:
+            self.failed.append(kwargs["Key"])
+            time.sleep(0.3)
+        return super().get_object(**kwargs)
+
+
+def test_an_s3_outage_refuses_every_caller_on_a_few_reads_and_never_slows_health(client: Any) -> None:
+    """Class: a request waits for other callers' failing S3 reads whenever it needs a worker thread, or a refresh of
+    its own, that they hold one after another."""
+    created = sp.init_gate(_records(client), operator="avery")
+    bucket, callers = _SlowToFail(client), 60
+    records = _records(bucket, max_staleness=0)
+
+    async def serve(app: Any, dev: sp.World) -> None:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://gate", timeout=None) as browser:
+            link = parse_qs(urlsplit(login_url(records, actor="avery")).query)["token"][0]
+            assert (await browser.get("/session/login", params={"token": link})).status_code == 303
+            operator = {"Authorization": f"Bearer {created.reveal_credential()}"}
+            asks = (
+                lambda index: browser.get("/scopes", headers=operator),
+                lambda index: browser.get("/session/me"),
+                lambda index: browser.post("/scopes", headers={**operator, "Idempotency-Key": f"ask-{index}"}, json={}),
+            )
+            bucket.down = True
+            waiting = [asyncio.create_task(asks[index % len(asks)](index)) for index in range(callers)]
+            while not bucket.failed:
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.1)  # every caller is in, and those with no thread queue for one
+
+            started = time.monotonic()
+            health = await browser.get("/health")
+            signed_out = await browser.post("/session/logout")
+            took = time.monotonic() - started
+            refused = Counter(answer.status_code for answer in await asyncio.gather(*waiting))
+            await asyncio.to_thread(dev.login(created.credential).revoke_actor, noa.actor.id, reason="noa left")
+            bucket.down = False
+
+            assert refused == Counter({500: callers})
+            assert (health.status_code, signed_out.status_code) == (200, 200)
+            assert took < 1.0 and len(bucket.failed) <= callers // 10, (took, len(bucket.failed))
+            left = await browser.get("/scopes", headers={"Authorization": f"Bearer {noa.reveal_credential()}"})
+            assert left.status_code == 403  # the first read after the outage takes in what it hid
+            assert (await browser.get("/scopes", headers=operator)).status_code == 200
+
+    with sp.open(_records(client)) as dev:
+        noa = dev.login(created.credential).actors.add(name="noa", kind="human", grants=[], reason="a member")
+        with GateStore(records) as store:
+            asyncio.run(serve(create_app(records, gate_store=store), dev))
+
+
+class _HoldsAnAnswer(_Counted):
+    """S3 that, while ``holding``, keeps its next answer back until ``release``."""
+
+    def __init__(self, client: Any) -> None:
+        super().__init__(client)
+        self.holding = False
+        self.answered, self.release = threading.Event(), threading.Event()
+
+    def get_object(self, **kwargs: Any) -> Any:
+        try:
+            return self._client.get_object(**kwargs)
+        finally:
+            if self.holding:
+                self.holding = False
+                self.answered.set()
+                self.release.wait(10)
+
+
+def test_a_caller_never_goes_by_a_read_that_began_before_it_asked(client: Any) -> None:
+    """The control of the outage's class: a caller may share a read that fails, and one that succeeds only when it is
+    recent enough for that caller."""
+    created = sp.init_gate(_records(client), operator="avery")
+    bucket = _HoldsAnAnswer(client)
+    with (
+        sp.open(_records(client)) as dev,
+        GateStore(_records(bucket, max_staleness=0)) as store,
+        ThreadPoolExecutor() as pool,
+    ):
+        operator = dev.login(created.credential)
+        noa = operator.actors.add(name="noa", kind="human", grants=[], reason="a member")
+        assert store.actor_for_token(noa.reveal_credential()) is not None
+        bucket.holding = True
+        pool.submit(store.actor_for_token, noa.reveal_credential())
+        assert bucket.answered.wait(10)
+        operator.revoke_actor(noa.actor.id, reason="noa left while that read was in flight")
+        later = pool.submit(store.actor_for_token, noa.reveal_credential())
+        time.sleep(0.2)
+        bucket.release.set()
+        with pytest.raises(GateRefusal):
+            later.result(10)
 
 
 def test_looking_up_who_is_calling_never_holds_the_event_loop(client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
