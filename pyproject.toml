@@ -1,6 +1,6 @@
 [project]
 name = "superposition-py"
-version = "0.1.0b1"
+version = "0.1.0b2"
 description = "The record-and-authority layer for AI systems"
 readme = "README.md"
 license = "MIT"
@@ -35,7 +35,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # The runnable engine (`sp.engine`): configure, explore and replay a hypster space on hypergraph.
-engine = ["hypergraph-py>=0.2.0b1", "hypster>=0.9.1,<0.10"]
+engine = ["hypergraph-py>=0.2.0b1", "hypster>=0.10.0,<0.11"]
 # Traces in Phoenix (`sp.bridge`), and the in-memory trace bridges of `sp.local`.
 phoenix = [
     "arize-phoenix>=19.10,<20",

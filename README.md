@@ -22,16 +22,16 @@ Superposition is in beta. Install it from PyPI with `uv`:
 
 ```bash
 uv init --python 3.13 support-desk && cd support-desk
-uv add "superposition-py[engine]>=0.1.0b1"
+uv add "superposition-py[engine]>=0.1.0b2"
 ```
 
 Or with `pip`, in a virtual environment on Python 3.11 or later:
 
 ```bash
-pip install "superposition-py[engine]>=0.1.0b1"
+pip install "superposition-py[engine]>=0.1.0b2"
 ```
 
-Keep the `>=0.1.0b1`: it lets the installer pick a beta of Superposition without
+Keep the `>=0.1.0b2`: it lets the installer pick a beta of Superposition without
 allowing prereleases of everything else.
 
 The quickstart needs one extra: `engine` configures and runs the space. The
