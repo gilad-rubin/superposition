@@ -2,7 +2,7 @@
 
 Part of the `hyperskill` skill; for the structured serialize/deserialize
 component example see [examples.md](examples.md). Verified against source
-v0.2.2 (`src/hypercache/`); docs: `docs/quickstart.md`, `docs/api.md`,
+v0.3.0 (`src/hypercache/`); docs: `docs/quickstart.md`, `docs/api.md`,
 `docs/design.md` (unusually complete — trust them).
 
 Async-aware, persistent caching for expensive PURE calls, inside components —
@@ -14,9 +14,11 @@ dataclasses, bytes).
 
 ```python
 from hypercache import (
-    cached, CacheService, CachePolicy, CacheControl, CacheMode,
-    CacheStore, MemoryStore, DiskCacheStore, CachedMethod,
-    serialize_structured_value, deserialize_structured_value, observe_cache,
+    cached, CachedMethod, CacheService, CachePolicy, CacheMode, use_cache_mode,
+    CacheStore, MemoryStore, DiskCacheStore, RedisCacheStore,
+    CacheEntry, CacheKey, CacheResult,
+    serialize_structured_value, deserialize_structured_value,
+    observe_cache, CacheObserver, CacheTelemetry,
 )
 ```
 
@@ -51,24 +53,31 @@ decoration time. Decorated methods gain `.key_for(...)`, `.invalidate(...)`,
 ```python
 cache = CacheService.memory()                # MemoryStore (LRU, max_entries=1024)
 cache = CacheService.disk(Path("./cache"))   # DiskCacheStore via diskcache
+cache = CacheService.redis("redis://...")    # RedisCacheStore; needs hypercache[redis]
 ```
 
-No Redis backend exists (the `CacheStore` protocol makes one addable; don't
-claim otherwise). `CachePolicy(ttl=, stale=, refresh_in_background=True,
-cache_none=False)` — stale-while-refresh serves the stale value and recomputes
-in the background; `stale` must be < `ttl`; `None` results are not cached
-unless `cache_none=True`.
+`CachePolicy(ttl=, stale=, refresh_in_background=False, cache_none=False)`:
+`ttl` and `stale` take a `timedelta` or seconds, and `stale` must be < `ttl`.
+With `refresh_in_background=True`, a stale hit returns the stale value and
+recomputes in the background. `None` results are not cached unless
+`cache_none=True`.
 
-Per-call escape hatches without touching the decorator:
-`method(x, __cache_control__=CacheControl(read=False))` or
-`_cache_mode=CacheMode.BYPASS | REFRESH`.
+To change the mode for some calls without touching the decorator, wrap them:
+
+```python
+with use_cache_mode(CacheMode.REFRESH):   # or CacheMode.BYPASS
+    embedder.embed("hello")
+```
+
+`REFRESH` recomputes and writes the new value; `BYPASS` neither reads nor
+writes the cache. The mode holds for the current thread or async task.
 
 ## Key semantics
 
 `sha256(json({version, module.QualName, operation, config, inputs}))`.
 `normalize()` handles dataclasses (`asdict`), Pydantic (`.model_dump()`),
-`Path`→str, `bytes`→`{sha256,size}`, sets→sorted lists, any object with
-`.cache_key()`; anything else raises `TypeError` — no silent fallback.
+`Path`→str, `bytes`→`{sha256,size}`, sets→sorted lists, dates, `Decimal`,
+`UUID` and `Enum`; anything else raises `TypeError` — no silent fallback.
 
 ## Rules of use
 
