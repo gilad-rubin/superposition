@@ -319,6 +319,8 @@ def test_an_expert_refuses_a_proposed_version_on_record(
             assert decision.status == "pending"
             assert set(decision.option_targets) == {"publish", "keep"}
             assert decision.option_targets["keep"] == v1.id
+        for item in dan.pending():
+            assert [option.name for option in item.options] == ["publish", "keep"]
 
         selected = dan.instances.select("instruction/agent-instructions")
         kept = selected.decide(refused, option="keep", reason="it drops the citations")

@@ -690,6 +690,10 @@ def test_k4_k5_agent_proposes_and_restarted_expert_publishes_exact_case(
     assert decision.act == "instances.publish"
     assert decision.subject == "handbook-goldens"
     assert decision.from_manifest == version_1.id
+    waiting = next(
+        item for item in world.expert.pending() if item.decision == decision.id
+    )
+    assert [option.name for option in waiting.options] == ["publish", "keep"]
     assert decision.to_manifest is not None
     (proposed,) = world.expert.content(decision.to_manifest)["items"]
     assert proposed["source_trace_id"] == answer.trace_id

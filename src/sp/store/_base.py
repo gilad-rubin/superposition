@@ -481,7 +481,24 @@ SEEDED_KIND_MANIFESTS: tuple[KindManifest, ...] = (
         },
         icon="beaker",
         actions=["instances.create", "instances.publish", "test-sets.retire-golden"],
-        decision_schemas=[],
+        decision_schemas=[
+            DecisionSchema(
+                act="instances.publish",
+                options=[
+                    DecisionOptionSchema(
+                        name="publish",
+                        label="Publish",
+                        effect="make this the current version",
+                    ),
+                    DecisionOptionSchema(
+                        name="keep",
+                        label="Keep",
+                        effect="stay on the current version",
+                    ),
+                ],
+                source="authored",
+            ),
+        ],
         outcome_vocabulary=[],
         creation_operation=None,
     ),
