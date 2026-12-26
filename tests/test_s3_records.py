@@ -26,7 +26,7 @@ from moto import mock_aws
 import sp
 import sp.gate
 from sp.records import RecordFilter
-from sp.store import AlreadyInitializedError, GateStore, _s3
+from sp.store import GateStore, _s3
 
 BUCKET = "workspace"
 PREFIX = "preprod/superposition"
@@ -319,8 +319,6 @@ def test_an_expert_with_one_label_can_act_on_its_decisions() -> None:
 
 
 # -- an s3:// URL names the bucket, never a folder --------------------------------------------------------------------
-# Class: a world is kept in a local folder whenever its data directory is a URL that reaches the store as anything but
-# an untouched ``s3://`` string (argparse's ``type=Path``, a caller's own ``Path``, another spelling of the scheme).
 
 
 def _gate_command(monkeypatch: pytest.MonkeyPatch, *arguments: str) -> None:
@@ -339,6 +337,8 @@ def _get(app: Any, path: str, key: str) -> httpx.Response:
 def test_the_gate_command_keeps_an_s3_world_in_the_bucket(
     client: object, by_url: str, here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Class: a world is kept in a local folder whenever its data directory is a URL that reaches the store as anything
+    but an untouched ``s3://`` string (argparse's ``type=Path``, a caller's ``Path``, another scheme)."""
     _gate_command(monkeypatch, "init", "--data-dir", by_url, "--operator", "avery")
     printed = re.search(r"sp_ak_\S+", capsys.readouterr().out)
     assert printed is not None
@@ -395,13 +395,12 @@ def test_a_folder_stays_a_folder(here: Path, folder: str) -> None:
 
 
 # -- the local index lives as long as the worlds open on it -----------------------------------------------------------
-# Class (folders): a temporary folder outlives its use whenever the only thing that removes it is a ``close()`` that is
-# never reached, or that does not know the folder. Class (staleness): an open answers from old records whenever this
-# process still holds an index an earlier open built.
 
 
 @pytest.mark.parametrize("named", ["url", "records"])
 def test_a_world_closed_leaves_no_folder(client: object, by_url: str, temp: Path, named: str) -> None:
+    """Class: a temporary folder outlives its use whenever the only thing that removes it is a ``close()`` that is
+    never reached, or that does not know the folder."""
     where = by_url if named == "url" else _records(client)
     created = sp.init_gate(where, operator="avery")
     assert list(temp.iterdir()) == []
@@ -412,6 +411,7 @@ def test_a_world_closed_leaves_no_folder(client: object, by_url: str, temp: Path
 
 
 def test_a_world_closed_leaves_the_others_on_its_records_open(client: object, by_url: str, temp: Path) -> None:
+    """Closed twice, it still gives back only its own hold on the index they share."""
     created = sp.init_gate(_records(client), operator="avery")
     server = GateStore(by_url)
     first, second = sp.open(by_url), sp.open(by_url)
@@ -419,7 +419,7 @@ def test_a_world_closed_leaves_the_others_on_its_records_open(client: object, by
     second.login(created.credential).scopes.create(parent=sp.ROOT, path="kept", reason="its index is still there")
     assert "/kept" in {scope.display_path for scope in server.list_scopes()}
     second.close()
-    second.close()  # closing twice gives back one hold, not the server's too
+    second.close()
     assert "/kept" in {scope.display_path for scope in server.list_scopes()}
     server.close()
     assert list(temp.iterdir()) == []
@@ -556,8 +556,26 @@ def test_a_server_stopped_by_a_signal_leaves_no_folder(tmp_path: Path) -> None:
     assert _folders(temp) == []
 
 
+def test_a_write_begun_before_its_world_closed_is_refused_and_misses_no_later_index(client: object) -> None:
+    records = _records(client)
+    created = sp.init_gate(records, operator="avery")
+    closed = GateStore(records)
+    with closed.borrow() as connection:
+        connection.execute("INSERT INTO meta (key, value) VALUES ('late', 'x')")
+        closed.close()
+        with sp.open(records) as reopened:
+            logged = records._keys("log")
+            with pytest.raises(RuntimeError, match="closed before this write"):
+                connection.commit()
+            assert records._keys("log") == logged
+            reopened.login(created.credential).scopes.create(parent=sp.ROOT, path="next", reason="it writes on")
+            written = _dump(records.materialize() / "gate.db")
+    assert _dump(_records(client).materialize() / "gate.db") == written
+
+
 @pytest.mark.parametrize("named", ["url", "records"])
 def test_a_world_reopened_in_one_process_reads_what_was_written_since(client: object, by_url: str, named: str) -> None:
+    """Class: an open answers from old records whenever this process still holds an index an earlier open built."""
     where = by_url if named == "url" else _records(client)
     created = sp.init_gate(where, operator="avery")
 
@@ -574,7 +592,7 @@ def test_a_world_reopened_in_one_process_reads_what_was_written_since(client: ob
     with sp.open(where) as reopened:
         assert "/a" in paths(reopened)
         written_elsewhere("b")
-        with sp.open(where) as beside:  # the first is still open, and shares its index with this one
+        with sp.open(where) as beside:
             assert "/b" in paths(beside) and "/b" in paths(reopened)
             beside.login(created.credential).scopes.create(parent=sp.ROOT, path="c", reason="one index, two worlds")
             assert "/c" in paths(reopened)

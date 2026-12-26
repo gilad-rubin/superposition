@@ -86,9 +86,7 @@ def client() -> Iterator[Any]:
 def _records(client: Any, *, max_staleness: float = math.inf) -> sp.S3Records:
     """One server's view of the bucket: nothing local, everything read from S3. It follows only when told, unless
     ``max_staleness`` says otherwise."""
-    records = sp.S3Records(bucket=BUCKET, prefix=PREFIX, client=client)
-    records.max_staleness = max_staleness
-    return records
+    return sp.S3Records(bucket=BUCKET, prefix=PREFIX, client=client, max_staleness=max_staleness)
 
 
 def _scope_paths(world: sp.World, key: sp.Credential) -> list[str]:
@@ -268,11 +266,11 @@ def test_a_folder_reading_refreshes_by_copying_the_world_again(tmp_path: Any) ->
 
 
 # -- a gate follows by itself -----------------------------------------------------------------------------------------
-# Class: a gate answers by authority another server took back whenever nothing on its own path reads the log before it
-# decides who is calling.
 
 
 def test_a_key_revoked_on_one_server_is_refused_on_another_within_the_default_bound(client: Any) -> None:
+    """Class: a gate answers by authority another server took back whenever nothing on its own path reads the log
+    before it decides who is calling."""
     created = sp.init_gate(_records(client), operator="avery")
     dev = sp.open(_records(client))
     operator = dev.login(created.credential)

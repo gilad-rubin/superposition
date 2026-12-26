@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from sp.records import (
@@ -509,6 +514,17 @@ SEEDED_KIND_MANIFESTS: tuple[KindManifest, ...] = (
         creation_operation=None,
     ),
 )
+
+
+@contextmanager
+def temporary_folder(prefix: str) -> Iterator[Path]:
+    """A new temporary folder, kept when the block succeeds and removed when it raises."""
+    folder = Path(tempfile.mkdtemp(prefix=prefix))
+    try:
+        yield folder
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
 
 
 def _canonical(value: Any) -> str:

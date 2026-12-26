@@ -207,13 +207,11 @@ def test_sp_open_defaults_to_the_core_gate_app_and_closes_quiescent(
     sp.local.checkpoint_world(data_dir)
 
 
-# Class: ``sp.open`` breaks or warns whenever the web framework changes its test client, because the door every
-# in-process world is served through was that test client.
-
-
 def test_the_in_process_door_needs_no_test_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Class: every in-process world warns or breaks whenever the web framework changes its test client, if that client
+    is the door it is served through. Here importing it raises."""
     for module in ("starlette.testclient", "fastapi.testclient"):
-        monkeypatch.setitem(sys.modules, module, None)  # importing it raises, as a release without it would
+        monkeypatch.setitem(sys.modules, module, None)
     bootstrap = init_gate(tmp_path / "gate", operator="maya")
     with sp.open(tmp_path / "gate") as world:
         assert world.login(bootstrap.credential).me.name == "maya"

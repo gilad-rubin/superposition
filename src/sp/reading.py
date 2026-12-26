@@ -31,10 +31,10 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
-import tempfile
 import threading
-from collections.abc import Callable, Collection, Mapping
-from contextlib import closing
+import weakref
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -52,6 +52,7 @@ from sp.records import (
     ScopeTransfer,
 )
 from sp.store import GateRefusal, GateStore
+from sp.store._base import temporary_folder
 from sp.store._s3 import S3Records, records_for
 
 T = TypeVar("T")
@@ -63,19 +64,18 @@ def read(where: str | Path | S3Records) -> Reading:
 
 
 class Reading:
-    """One world's records as they stood when it opened, read with no key; ``close()`` drops its local index."""
+    """One world's records as they stood when it opened, read with no key; ``close()`` drops its local index, and so
+    does losing the last reference to it, or exit."""
 
     def __init__(self, where: str | Path | S3Records) -> None:
         records = records_for(where)
         self._lock = threading.RLock()
-        self._folder: Path | None = None
-        self._copy: Path | None = None
+        self._folder = Path(where) if records is None else None
+        self._remove_copy: Callable[[], Any] | None = None
         if records is not None:
             self._store = GateStore(records.reading())
         else:
-            self._folder = Path(where)
-            self._copy = _copied(self._folder)
-            self._store = GateStore(self._copy)
+            self._open_copy()
         self.decisions = _Decisions(self)
         self.releases = _Releases(self)
 
@@ -92,11 +92,16 @@ class Reading:
         with self._lock:
             if self._folder is None:
                 return self._store.refresh()
-            stale, self._copy = self._copy, _copied(self._folder)
-            self._store.close()
-            self._store = GateStore(self._copy)
-            shutil.rmtree(stale, ignore_errors=True)
+            stale, remove_stale = self._store, self._remove_copy
+            self._open_copy()
+            stale.close()
+            remove_stale()
             return None
+
+    def _open_copy(self) -> None:
+        with _copied(self._folder) as copy:
+            self._store = GateStore(copy)
+        self._remove_copy = weakref.finalize(self, shutil.rmtree, copy, ignore_errors=True)
 
     def live(self, name: str) -> LiveDeployment:
         """The release live for ``name`` and the decision that made it so (``NotFound``: never live)."""
@@ -167,8 +172,8 @@ class Reading:
     def close(self) -> None:
         with self._lock:
             self._store.close()
-            root = self._copy if self._copy is not None else self._store.data_dir
-            shutil.rmtree(root, ignore_errors=True)
+            if self._remove_copy is not None:
+                self._remove_copy()
 
     def __enter__(self) -> Reading:
         return self
@@ -259,17 +264,19 @@ class _Releases:
         ]
 
 
-def _copied(folder: Path) -> Path:
-    """A folder world's database copied whole (SQLite's backup, its WAL included) beside its content, read in place."""
+@contextmanager
+def _copied(folder: Path) -> Iterator[Path]:
+    """A folder world's database copied whole (SQLite's backup, its WAL included) beside its content, read in place;
+    kept when the block opens it, removed when it can't."""
     database = folder / "gate.db"
     if not database.is_file():
         raise RuntimeError(f"gate is not initialized: {folder}; run gate init first")
-    copy = Path(tempfile.mkdtemp(prefix="sp-reading-"))
-    with closing(sqlite3.connect(database)) as source, closing(sqlite3.connect(copy / "gate.db")) as target:
-        source.backup(target)
-    blobs = folder / "blobs"
-    if blobs.is_dir():
-        (copy / "blobs").symlink_to(blobs.resolve(), target_is_directory=True)
-    else:
-        (copy / "blobs").mkdir()
-    return copy
+    with temporary_folder("sp-reading-") as copy:
+        with closing(sqlite3.connect(database)) as source, closing(sqlite3.connect(copy / "gate.db")) as target:
+            source.backup(target)
+        blobs = folder / "blobs"
+        if blobs.is_dir():
+            (copy / "blobs").symlink_to(blobs.resolve(), target_is_directory=True)
+        else:
+            (copy / "blobs").mkdir()
+        yield copy

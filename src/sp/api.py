@@ -365,34 +365,28 @@ def _in_process_door(
     The one place the door is assembled — ``open()`` and ``sp.local.Sandbox``
     both call it, so there is exactly one in-process path. The app is the one
     ``create_app`` builds (same route dependencies, same idempotency
-    middleware, same AARP envelope); only the transport changes. Starlette's
-    sync ASGI client is a blocking portal around that app — no socket, no
-    port, no uvicorn. Its ``TestClient`` name is incidental; a direct-store
-    client is forbidden because it would have to re-implement route authority.
+    middleware, same AARP envelope); only the transport changes: an ordinary
+    ``httpx.Client`` over ``InProcessTransport``, a blocking portal around that
+    app — no socket, no port, no uvicorn. A direct-store client is forbidden
+    because it would have to re-implement route authority.
 
-    The portal is entered ONCE and held for the world's life. Left unentered,
-    the client raises a fresh portal — a fresh thread — for every request, and
-    the gate's sync routes run on worker threads that die with it; the store's
-    connection pool is per-thread, so each verb would open its own connections
-    and strand them for the collector to find. Held open, the same worker
-    threads serve every request and the pool lends and re-lends what it has.
-    (The Gate app declares no lifespan, so entering only starts the portal.)
+    The portal is entered ONCE and held for the world's life. A fresh portal —
+    a fresh thread — for every request would run the gate's sync routes on
+    worker threads that die with it; the store's connection pool is
+    per-thread, so each verb would open its own connections and strand them
+    for the collector to find. Held open, the same worker threads serve every
+    request and the pool lends and re-lends what it has.
 
-    ``sp.gate`` and ``starlette.testclient`` are imported here, not at module
-    scope, so plain ``import sp`` never pays for a door nobody opened.
+    ``sp.gate`` and the transport are imported here, not at module scope, so
+    plain ``import sp`` never pays for a door nobody opened.
     """
     import sp.gate
-    from starlette.testclient import TestClient
+    from sp._in_process import InProcessTransport
 
     app = (app_factory or sp.gate.create_app)(data_dir)
-    client = TestClient(
-        app,
-        base_url=_IN_PROCESS_URL,
-        raise_server_exceptions=False,
-        follow_redirects=False,
+    return _IN_PROCESS_URL, httpx.Client(
+        transport=InProcessTransport(app), base_url=_IN_PROCESS_URL
     )
-    client.__enter__()
-    return _IN_PROCESS_URL, client
 
 
 def open(
@@ -413,12 +407,14 @@ def open(
 
     ``data_dir`` is a folder, or records in S3 (an ``sp.S3Records`` or an
     ``s3://bucket/prefix`` URL): each write lands in the bucket before its
-    call returns, and the world reads back whole on the next open.
+    call returns, and the world reads back whole on the next open. Another
+    server's writes arrive by themselves: a key or a grant it takes back is
+    refused here within ``S3Records.max_staleness``, a second by default.
 
     The one law: in-process, the Host process IS the Gate process. Authority
     reads are store-driven, so N Worlds over one store stay consistent.
     """
-    from sp.store._s3 import local_dir, records_for
+    from sp.store._s3 import records_for
 
     records = records_for(data_dir)
     url, client = _in_process_door(
@@ -429,7 +425,7 @@ def open(
         bridge=bridge,
         timeout=timeout,
         client=client,
-        data_dir=local_dir(data_dir if records is None else records),
+        data_dir=Path(data_dir) if records is None else records.materialize(),
         records=records,
     )
 
@@ -469,7 +465,6 @@ class World:
         )
 
     def close(self) -> None:
-        self._client.close()
         if self._data_dir is not None:
             # The gate store lives in THIS process and pools its connections;
             # a closed in-process world must leave the database quiescent —
@@ -482,7 +477,7 @@ class World:
             # would linger in a reference cycle until the collector got to it.
             # (Nothing is in flight: close() is the owner's own call.)
             close_open_connections(self._data_dir / "gate.db")
-            self._client.__exit__(None, None, None)
+        self._client.close()
 
     def __enter__(self) -> World:
         return self

@@ -740,12 +740,17 @@ class Sandbox(World):
             if data_dir is None
             else Path(data_dir)
         )
-        receipt = init_gate(self.data_dir, operator=operator)
+        try:
+            receipt = init_gate(self.data_dir, operator=operator)
+            # The same door sp.open builds — not a second implementation, and no
+            # listener: the Gate app answers in this very process.
+            url, client = _in_process_door(self.data_dir, app_factory)
+        except BaseException:
+            if self._owns_data_dir:
+                shutil.rmtree(self.data_dir, ignore_errors=True)
+            raise
         self.operator = receipt.actor
         self._operator_credential = receipt.credential
-        # The same door sp.open builds — not a second implementation, and no
-        # listener: the Gate app answers in this very process.
-        url, client = _in_process_door(self.data_dir, app_factory)
         super().__init__(
             url,
             bridge=bridge,
