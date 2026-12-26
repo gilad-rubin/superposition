@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 from collections.abc import AsyncIterator, MutableMapping
 from contextlib import ExitStack, asynccontextmanager
+from threading import Thread
 from typing import Any
+from weakref import finalize
 
 import httpx
 from anyio.from_thread import start_blocking_portal
@@ -13,7 +16,8 @@ from anyio.from_thread import start_blocking_portal
 
 class InProcessTransport(httpx.BaseTransport):
     """``httpx.ASGITransport`` for a synchronous client: ``app`` runs on one event loop thread, from its startup here
-    to its shutdown at ``close``. An error it raises is its 500, and the caller's context reaches its routes."""
+    to its shutdown at ``close``, or at exit. Dropped without either, it shuts down on a thread of its own, never on
+    the one that dropped it."""
 
     def __init__(self, app: Any) -> None:
         state: dict[str, Any] = {}
@@ -26,6 +30,9 @@ class InProcessTransport(httpx.BaseTransport):
             self._portal = opened.enter_context(start_blocking_portal())
             opened.enter_context(self._portal.wrap_async_context_manager(_lifespan(app, state)))
             self._opened = opened.pop_all()
+        atexit.register(self._opened.close)
+        self._dropped = finalize(self, Thread(target=_shut_down, args=(self._opened,), daemon=True).start)
+        self._dropped.atexit = False
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         request.read()
@@ -37,7 +44,13 @@ class InProcessTransport(httpx.BaseTransport):
         return httpx.Response(answer.status_code, headers=answer.headers, stream=httpx.ByteStream(body))
 
     def close(self) -> None:
-        self._opened.close()
+        self._dropped.detach()
+        _shut_down(self._opened)
+
+
+def _shut_down(opened: ExitStack) -> None:
+    atexit.unregister(opened.close)
+    opened.close()
 
 
 @asynccontextmanager
