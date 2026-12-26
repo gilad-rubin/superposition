@@ -15,11 +15,19 @@ env:
   UV_PYTHON: "3.13"
   # xdist counts physical cores, which is half of what the runner has.
   PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
+  # Once at install, rather than in each worker's first import.
+  UV_COMPILE_BYTECODE: "1"
 
 jobs:
-  # Every test is in exactly one of the next two jobs: each selects by the
-  # acceptance marker, and the second is the first one's complement.
+  # Every test runs in exactly one job. "acceptance" takes the tests with that
+  # marker and "fast" the rest, in two halves: some files, and all but those.
   fast:
+    strategy:
+      fail-fast: false
+      matrix:
+        half:
+          - tests/test_[a-r]*.py
+          - tests --ignore-glob=*/test_[a-r]*.py
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -32,7 +40,7 @@ jobs:
       - run: uv sync --frozen
       # The parentheses keep it parallel: tests/conftest.py runs the bare
       # "not acceptance" in one process, for the local loop.
-      - run: uv run --frozen pytest -m "not (acceptance)" --durations=0 --durations-min=0.3
+      - run: uv run --frozen pytest -m "not (acceptance)" ${{ matrix.half }}
 
   acceptance:
     runs-on: ubuntu-24.04
@@ -55,7 +63,7 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps --only-shell chromium
-      - run: uv run --frozen pytest -m acceptance --durations=0 --durations-min=0.3
+      - run: uv run --frozen pytest -m acceptance
 
   distribution:
     runs-on: ubuntu-24.04
