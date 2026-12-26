@@ -42,10 +42,11 @@ What follows from it:
   `edges.pin` instead. A track edge an older store already holds still lists,
   folds, travels with a scope template, and can be repointed to a pin.
 - **A store written before this still opens.** Its recorded tag moves,
-  promotions, admitted cases and verdicts read as before, and its tags still
-  resolve. Its test sets take new cases as documents. A promotion that was still
-  waiting can be rejected but no longer applied; a case that was still waiting
-  can be approved or retired.
+  promotions and admitted cases read as before, and its tags still resolve. Its
+  test sets take new cases as documents. A promotion that was still waiting can
+  be rejected but no longer applied; a case that was still waiting can be
+  approved or retired. Verdicts were never in the store: they stay in Phoenix,
+  as annotations on their spans.
 - **`sp.local` needs no extra.** `sp.local.sandbox(...)` and the in-process Gate
   run on the core install. Only the trace bridges need `[phoenix]`, which stays
   optional: `sp.PhoenixBridge`, `sp.local.InMemoryBridge` and
