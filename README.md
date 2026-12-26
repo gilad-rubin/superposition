@@ -18,18 +18,28 @@ named `sp` is unrelated.)
 
 ## Quickstart
 
-Until the first PyPI release, install from Git with `uv`:
+Superposition is in beta. Install it from PyPI with `uv`:
 
 ```bash
 uv init --python 3.13 support-desk && cd support-desk
-uv add "superposition-py[engine,phoenix] @ git+https://github.com/gilad-rubin/superposition"
+uv add "superposition-py[engine,phoenix]>=0.1.0b1"
 ```
+
+Or with `pip`, in a virtual environment on Python 3.11 or later:
+
+```bash
+pip install "superposition-py[engine,phoenix]>=0.1.0b1"
+```
+
+Keep the `>=0.1.0b1`: it lets the installer pick a beta of Superposition without
+allowing prereleases of everything else.
 
 The quickstart needs both extras: `engine` configures and runs the space, and
 `phoenix` brings `sp.local`.
 
-Save this as `quickstart.py` and run it with `uv run python quickstart.py`. It
-needs no API key and no running service:
+Save this as `quickstart.py` and run it with `uv run python quickstart.py`, or
+`python quickstart.py` if you used `pip`. It needs no API key and no running
+service:
 
 ```python
 import sp
