@@ -1130,7 +1130,7 @@ def create_app(
         return dependency
 
     @app.get("/health")
-    def health() -> dict[str, str]:
+    async def health() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.get("/session/login")
@@ -1155,7 +1155,7 @@ def create_app(
         }
 
     @app.post("/session/logout")
-    def session_logout(response: Response) -> dict[str, bool]:
+    async def session_logout(response: Response) -> dict[str, bool]:
         response.delete_cookie(SESSION_COOKIE, path="/")
         return {"logged_out": True}
 

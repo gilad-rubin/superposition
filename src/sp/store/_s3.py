@@ -47,7 +47,7 @@ import time
 import weakref
 from collections.abc import Callable, Iterable, Sequence
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, closing, contextmanager
 from pathlib import Path
 from typing import Any
@@ -151,7 +151,8 @@ class S3Records:
         self.writes = writes
         self.max_staleness = max_staleness
         self._lock = threading.RLock()
-        self._following = threading.Lock()
+        self._flight_lock = threading.Lock()
+        self._flight: Future[None] | None = None
         self._read_at = -math.inf
         self._stores = 0
         self._remove: Callable[[], Any] | None = None
@@ -332,13 +333,37 @@ class S3Records:
 
     def follow(self) -> None:
         """Refresh when this index was last read from the log over ``max_staleness`` seconds before this call. Calls
-        that wait for one refresh share it; inside a store verb the position is that verb's, and stays."""
+        that wait for one refresh share its failure, and its success when that is recent enough for them; a later call
+        reads S3 again. Inside a store verb the position is that verb's, and stays."""
         needed = time.monotonic() - self.max_staleness
-        if self._read_at >= needed or self._verbs.inside():
+        if self._verbs.inside():
             return
-        with self._following:
-            if self._read_at < needed:
-                self.refresh()
+        while self._read_at < needed:
+            with self._flight_lock:
+                if self._read_at >= needed:
+                    return
+                flight, leads = self._flight, self._flight is None
+                if flight is None:
+                    flight = self._flight = Future()
+            if leads:
+                self._lead(flight)
+            else:
+                flight.result()
+
+    def _lead(self, flight: Future[None]) -> None:
+        failure: Exception | None = None
+        try:
+            self.refresh()
+        except Exception as error:
+            failure = error
+            raise
+        finally:
+            with self._flight_lock:
+                self._flight = None
+            if failure is None:
+                flight.set_result(None)
+            else:
+                flight.set_exception(failure)
 
     def _take_in(self, root: Path, seq: int) -> int:
         asked, fetched = time.monotonic(), []
