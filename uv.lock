@@ -1597,11 +1597,11 @@ source = { git = "https://github.com/gilad-rubin/hyperrules.git#c19d904eea783b80
 
 [[package]]
 name = "hypster"
-version = "0.9.1"
+version = "0.10.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d8/94/d62a292428eeeda07a3d212240758784e5e43a54496ae4a75e8bcd49e190/hypster-0.9.1.tar.gz", hash = "sha256:6796c27e42db21cb72d7889695070db95bf76bfeece9d90382056bc72ed8897f", size = 44374, upload-time = "2026-07-16T14:20:41.108Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/66/a5/e9eace3ddd9afbff4301fe104f39a8dc36da45d92b58c0c89cc84d5c1883/hypster-0.10.0.tar.gz", hash = "sha256:d9997ebef637d35b38f74f5d00ff7a8f0f227cddf12f3af309a5093d86efc488", size = 48110, upload-time = "2026-12-26T19:39:13.33Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fe/f2/29895aa29239e581b5986bf9e0749271ffc216d3e91b2c284dcf40fbc212/hypster-0.9.1-py3-none-any.whl", hash = "sha256:f7e280f2e0bc0527af6b0f396684eb1d1ecc642067864d97f4e7944f90ccd422", size = 44138, upload-time = "2026-07-16T14:20:39.751Z" },
+    { url = "https://files.pythonhosted.org/packages/26/20/97cfced6e8bd5bd52beb13f0bc850c2e9db6e42bd58432d59b95b3cedb3f/hypster-0.10.0-py3-none-any.whl", hash = "sha256:14f852647c9aca589d9ca6ae3d53ef27b7451b9d2d72ac9b9bd578ef8862cffc", size = 46638, upload-time = "2026-12-26T19:39:12.291Z" },
 ]
 
 [[package]]
@@ -5123,7 +5123,7 @@ wheels = [
 
 [[package]]
 name = "superposition-py"
-version = "0.1.0b1"
+version = "0.1.0b2"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },
@@ -5178,7 +5178,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.116,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "hypergraph-py", marker = "extra == 'engine'", specifier = ">=0.2.0b1" },
-    { name = "hypster", marker = "extra == 'engine'", specifier = ">=0.9.1,<0.10" },
+    { name = "hypster", marker = "extra == 'engine'", specifier = ">=0.10.0,<0.11" },
     { name = "joserfc", specifier = ">=1.7.6,<2" },
     { name = "openai-agents", marker = "extra == 'phoenix'", specifier = ">=0.18,<0.19" },
     { name = "opentelemetry-api", specifier = ">=1.45.2,<2" },
