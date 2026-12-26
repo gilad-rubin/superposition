@@ -2,6 +2,7 @@ name: Keyless suite
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -92,4 +93,5 @@ jobs:
       - run: uv lock --check
       - run: uv build
       - run: uv run --no-project scripts/verify_distribution.py dist/*.whl dist/*.tar.gz
-      - run: uv run --no-project scripts/smoke_installed_wheel.py dist/*.whl
+      - run: uv run --no-project scripts/smoke_installed_wheel.py dist/*.whl --python 3.11
+      - run: uv run --no-project scripts/smoke_installed_wheel.py dist/*.whl --python 3.13

@@ -106,8 +106,11 @@ your process, with no port and no network hop.
 
 Authority is read from the store on every request, so several instances over
 one data directory stay consistent: a grant or a revocation needs no restart.
-Over S3, each server answers from its own copy of the records and takes in what
-the others wrote when it calls `world.refresh()`.
+Over S3, each server answers from its own copy of the records and brings it up to
+date as requests arrive, so a key revoked on one server stops working on the
+others within `max_staleness`, 1 second by default. If S3 can't be read past that
+bound, authenticated requests fail with HTTP 500 rather than trust an old key;
+see [Several servers on one bucket](https://github.com/gilad-rubin/superposition/blob/main/docs/s3-records.md#several-servers-on-one-bucket).
 
 ## Learn by example
 
