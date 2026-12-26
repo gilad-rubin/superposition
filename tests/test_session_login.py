@@ -145,7 +145,8 @@ def test_forged_and_expired_session_cookies_are_rejected(memory_world: World) ->
         actor_id = client.get("/session/me").json()["actor"]["id"]
         cookie = client.cookies[SESSION_COOKIE]
         header, payload, signature = cookie.split(".")
-        forged = f"{header}.{payload}.A{signature[1:]}"
+        changed = "B" if signature[0] == "A" else "A"
+        forged = f"{header}.{payload}.{changed}{signature[1:]}"
         client.cookies.set(SESSION_COOKIE, forged)
         assert client.get("/session/me").status_code == 401
 

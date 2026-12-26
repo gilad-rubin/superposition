@@ -13,15 +13,20 @@ shared record, so you can hand the product to domain experts and to agents:
 - **Your stack keeps running natively.** Superposition records and authorizes.
   It never proxies your model calls or owns your runtime.
 
-The Python package is `superposition-sp`, imported as `sp`.
+The Python package is `superposition-py`, imported as `sp`. (The PyPI project
+named `sp` is unrelated.)
 
 ## Quickstart
 
+Until the first PyPI release, install from Git with `uv`:
+
 ```bash
-git clone https://github.com/gilad-rubin/superposition.git
-cd superposition
-uv sync --frozen
+uv init --python 3.13 support-desk && cd support-desk
+uv add "superposition-py[engine,phoenix] @ git+https://github.com/gilad-rubin/superposition"
 ```
+
+The quickstart needs both extras: `engine` configures and runs the space, and
+`phoenix` brings `sp.local`.
 
 Save this as `quickstart.py` and run it with `uv run python quickstart.py`. It
 needs no API key and no running service:
@@ -71,25 +76,17 @@ with sp.local.sandbox(operator="maya") as world:
     print(maya.instances.select("product-variant/support-desk").version.id)
 ```
 
-## Use it in your project
-
-```bash
-uv add "superposition-sp[engine,phoenix] @ git+https://github.com/gilad-rubin/superposition"
-```
+## What each extra adds
 
 The core (`import sp`, the Gate and its store) needs only FastAPI, httpx,
-joserfc, OpenTelemetry's API and uvicorn. Everything else is an extra:
+joserfc, OpenTelemetry's API, uvicorn and the libraries under them. Everything
+else is an extra:
 
 | Extra | Adds |
 | --- | --- |
-| `engine` | Configure, explore and replay [Hypster](https://github.com/gilad-rubin/hypster) spaces on [Hypergraph](https://github.com/gilad-rubin/hypergraph), with [Hyperrules](https://github.com/gilad-rubin/hyperrules) |
+| `engine` | Configure, explore and replay [Hypster](https://github.com/gilad-rubin/hypster) spaces on [Hypergraph](https://github.com/gilad-rubin/hypergraph) |
 | `phoenix` | Traces in Arize Phoenix, and `sp.local` with its in-process worlds (`sp.local.sandbox`) |
-| `s3` | Records in any S3-compatible bucket that honors `If-None-Match` |
-| `demo` | PDF and YAML support for the handbook demo |
-
-Hypster, Hypergraph, Hyperrules and
-[Hypernote](https://github.com/gilad-rubin/hypernote) are installed from the
-Git revisions recorded in `uv.lock`.
+| `s3` | [Records in any S3-compatible bucket](https://github.com/gilad-rubin/superposition/blob/main/docs/s3-records.md) that honors `If-None-Match` |
 
 ## Two doors to the Gate
 
@@ -102,25 +99,30 @@ world = sp.open(".sp/gate")                      # one box, this process
 ```
 
 `sp.connect(url)` speaks HTTP to a gate running somewhere else, so any language
-can hold a session. `sp.open(data_dir)` hosts the same FastAPI application in
+can hold a session; [Run a Gate](https://github.com/gilad-rubin/superposition/blob/main/docs/run-a-gate.md)
+shows how to start one. `sp.open(data_dir)` hosts the same FastAPI application in
 your process, with no port and no network hop.
 `sp.local.sandbox(operator=...)` is that door plus a fresh, disposable world.
 
 Authority is read from the store on every request, so several instances over
-one store stay consistent: a grant or a revocation needs no restart.
+one data directory stay consistent: a grant or a revocation needs no restart.
+Over S3, each server answers from its own copy of the records and takes in what
+the others wrote when it calls `world.refresh()`.
 
 ## Learn by example
 
-- [`notebooks/`](notebooks/): three keyless notebooks on the record spine and
+These run from a checkout: see [Development](https://github.com/gilad-rubin/superposition#development).
+
+- [`notebooks/`](https://github.com/gilad-rubin/superposition/tree/main/notebooks): three keyless notebooks on the record spine and
   the Gate, scopes and variants, and content revisions.
-- [`projects/handbook_demo/`](projects/handbook_demo/): a small support
+- [`projects/handbook_demo/`](https://github.com/gilad-rubin/superposition/tree/main/projects/handbook_demo): a small support
   handbook product with document ingestion, retrieval, a cited agent, a judge
   and releases, over five sample runbooks.
-- [`studio/`](studio/): the React workspace over the Gate. Build it with
+- [`studio/`](https://github.com/gilad-rubin/superposition/tree/main/studio): the React workspace over the Gate. Build it with
   `npm ci && npm run build` in `studio/`, start it with
   `uv run python studio/dev/seed.py`, and open
   <http://127.0.0.1:8787/gate/dev-login>.
-- [`CONTEXT.md`](CONTEXT.md): the vocabulary, one definition per term.
+- [`CONTEXT.md`](https://github.com/gilad-rubin/superposition/blob/main/CONTEXT.md): the vocabulary, one definition per term.
 
 ### The full walkthrough
 
@@ -160,6 +162,8 @@ Gate and reuses the Phoenix you started.
 ## Development
 
 ```bash
+git clone https://github.com/gilad-rubin/superposition.git
+cd superposition
 uv sync --frozen
 uv run pytest -m "not acceptance"   # the fast loop
 uv run pytest                       # everything, including browser tests
@@ -168,6 +172,11 @@ uv run pytest                       # everything, including browser tests
 The full suite also needs Studio's packages and a browser: run `npm ci` and
 `npx playwright install chromium` in `studio/` first. No test needs an API key.
 
+A checkout installs Hypster, Hypergraph,
+[Hyperrules](https://github.com/gilad-rubin/hyperrules) (for the handbook demo)
+and [Hypernote](https://github.com/gilad-rubin/hypernote) (for the notebooks)
+from the Git revisions recorded in `uv.lock`.
+
 ## License
 
-[MIT](LICENSE). The bundled Inter font is under the SIL Open Font License 1.1.
+[MIT](https://github.com/gilad-rubin/superposition/blob/main/LICENSE). The bundled Inter font is under the SIL Open Font License 1.1.

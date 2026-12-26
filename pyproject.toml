@@ -1,39 +1,56 @@
 [project]
-name = "superposition-sp"
-version = "0.1.0"
+name = "superposition-py"
+version = "0.1.0b1"
 description = "The record-and-authority layer for AI systems"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Gilad Rubin" }]
 requires-python = ">=3.11"
+keywords = ["ai", "agents", "authorization", "audit", "governance", "provenance", "releases"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
 # The record-and-authority core: the Gate, its store and the client. What only
 # some uses need is an extra, so a host installs no tracing stack to keep
-# decisions (`import sp` and `sp.open` run on these five alone).
+# decisions (`import sp` and `sp.open` run on these alone).
 dependencies = [
+    "anyio>=4.9,<5",
     "fastapi>=0.116,<1",
     "httpx>=0.28,<1",
     "joserfc>=1.0,<2",
     "opentelemetry-api>=1.35,<2",
+    "pydantic>=2.12.3,<3",
+    "starlette>=0.46,<2",
     "uvicorn>=0.35,<1",
 ]
 
 [project.optional-dependencies]
 # The runnable engine (`sp.engine`): configure, explore and replay a hypster space on hypergraph.
-engine = ["hypergraph-ai", "hyperrules", "hypster"]
+engine = ["hypergraph-py>=0.2.0b1", "hypster>=0.9.1,<0.10"]
 # Traces in Phoenix, and the in-process worlds that stamp them (`sp.bridge`, `sp.local`).
 phoenix = [
     "arize-phoenix>=19.10,<20",
+    # 19.18 fails to import on 3.11: a mappingproxy default in a dataclass.
+    "arize-phoenix<19.18; python_version < '3.12'",
     "openai-agents>=0.18,<0.19",
     "opentelemetry-exporter-otlp-proto-http>=1.35,<2",
     "opentelemetry-sdk>=1.35,<2",
 ]
 # Records in a bucket (`sp.S3Records`): any S3 that honors If-None-Match on create.
 s3 = ["boto3>=1.35,<2"]
-# The handbook demo under projects/.
-demo = ["pypdf>=5.9,<6", "pyyaml>=6,<7"]
 
 [project.urls]
+Homepage = "https://github.com/gilad-rubin/superposition"
+Documentation = "https://github.com/gilad-rubin/superposition/tree/main/docs"
 Repository = "https://github.com/gilad-rubin/superposition"
 Issues = "https://github.com/gilad-rubin/superposition/issues"
 
@@ -41,24 +58,35 @@ Issues = "https://github.com/gilad-rubin/superposition/issues"
 sp = "sp._cli.main:main"
 
 [dependency-groups]
+# The handbook demo under projects/, which only a checkout has.
+demo = ["hyperrules", "pypdf>=5.9,<6", "pyyaml>=6,<7"]
 dev = [
     "pytest>=8.4,<9",
     "pytest-xdist>=3.8,<4",
     "hypernote",
     "moto[s3]>=5.1,<6",
-    "superposition-sp[engine,phoenix,s3,demo]",
+    "superposition-py[engine,phoenix,s3]",
+    { include-group = "demo" },
 ]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# A checkout also imports projects/, scripts/ and studio/ from the root; the wheel has only sp.
+[tool.hatch.build]
+dev-mode-dirs = ["src", "."]
+
 [tool.hatch.build.targets.wheel]
-packages = ["src/sp", "projects"]
+packages = ["src/sp"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src/sp"]
 
 [tool.uv.sources]
 hypster = { git = "https://github.com/gilad-rubin/hypster.git" }
-hypergraph-ai = { git = "https://github.com/gilad-rubin/hypergraph.git" }
+# Until hypergraph-py is on PyPI. This table never reaches the published metadata.
+hypergraph-py = { git = "https://github.com/gilad-rubin/hypergraph.git", rev = "f997bc28bf851f3734904cccf262aa1273e84499" }
 hyperrules = { git = "https://github.com/gilad-rubin/hyperrules.git" }
 hypernote = { git = "https://github.com/gilad-rubin/hypernote.git" }
 
