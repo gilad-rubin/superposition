@@ -749,6 +749,9 @@ def test_k8_authenticated_text_date_query_and_traceback_story(world: World) -> N
         inconsistent_trace = format(
             inconsistent_root.get_span_context().trace_id, "032x"
         )
+    world.bridge.wait_for_trace(
+        trace_id=inconsistent_trace, span_count=2, timeout=10
+    )
     with pytest.raises((Conflict, ValueError), match="inconsistent|resolution|content"):
         world.operator.trace_back(inconsistent_trace, bridge=world.bridge)
 
@@ -780,6 +783,10 @@ def test_k8_authenticated_text_date_query_and_traceback_story(world: World) -> N
             for index in range(2)
         ],
     )
+    with pytest.raises(ValueError, match="2 root"):
+        world.bridge.wait_for_trace(
+            trace_id=multiple_root_trace, span_count=2, timeout=10
+        )
     with pytest.raises((Conflict, ValueError), match="2 root|multiple root"):
         world.operator.trace_back(multiple_root_trace, bridge=world.bridge)
 
