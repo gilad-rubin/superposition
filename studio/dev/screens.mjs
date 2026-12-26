@@ -41,7 +41,7 @@ function loginUrl() {
 }
 
 async function shootFrame(page, file) {
-  const frame = page.locator("[data-shot=frame], .app").first();
+  const frame = page.locator("[data-shot=frame]");
   await frame.screenshot({ path: path.join(OUT, file) });
   console.log(`  ${file}`);
 }
@@ -152,16 +152,14 @@ async function main() {
     await shootFrame(page, "op-detail.png");
   }
 
-  // the versions/ship tab on an agent-shaped instance (U13)
+  // the versions/ship pane of an agent-shaped instance (U13)
   if (agentTarget) {
-    await page.goto(`${BASE}/k/${agentTarget}`);
+    await page.goto(`${BASE}/k/${agentTarget}/versions`);
     await page.waitForLoadState("networkidle");
-    await page.getByRole("tab", { name: "Versions" }).click();
-    await page.waitForTimeout(400);
     await shootFrame(page, "instance-versions.png");
   }
 
-  // the test-set cases surface (U14 datasets)
+  // the test-set cases pane (U14 datasets)
   const testSet = await page.evaluate(async () => {
     const query = await fetch("/gate/query", {
       method: "POST",
@@ -178,10 +176,8 @@ async function main() {
     return null;
   });
   if (testSet) {
-    await page.goto(`${BASE}/k/${testSet}`);
+    await page.goto(`${BASE}/k/${testSet}/cases`);
     await page.waitForLoadState("networkidle");
-    await page.getByRole("tab", { name: "Cases" }).click();
-    await page.waitForTimeout(400);
     await shootFrame(page, "dataset-detail.png");
   }
 
