@@ -19,8 +19,9 @@ env:
   UV_COMPILE_BYTECODE: "1"
 
 jobs:
-  # Every test runs in exactly one job. "acceptance" takes the tests with that
-  # marker and "fast" the rest, in two halves: some files, and all but those.
+  # Every test runs in exactly one job. "browser" takes the one file that needs
+  # Studio and Chromium, "acceptance" the other tests with that marker, and
+  # "fast" the rest, in two halves: some files, and all but those.
   fast:
     strategy:
       fail-fast: false
@@ -52,6 +53,19 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run --frozen pytest -m acceptance --deselect tests/test_studio_rendering.py
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -63,7 +77,7 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps --only-shell chromium
-      - run: uv run --frozen pytest -m acceptance
+      - run: uv run --frozen pytest -n 0 tests/test_studio_rendering.py
 
   distribution:
     runs-on: ubuntu-24.04
