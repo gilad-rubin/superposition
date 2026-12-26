@@ -16,8 +16,8 @@ from anyio.from_thread import start_blocking_portal
 
 class InProcessTransport(httpx.BaseTransport):
     """``httpx.ASGITransport`` for a synchronous client: ``app`` runs on one event loop thread, from its startup here
-    to its shutdown at ``close``, or at exit. Dropped without either, it shuts down on a thread of its own, never on
-    the one that dropped it."""
+    to its shutdown at ``close``, or at exit. Dropped without either, it shuts down on a thread of its own,
+    never the dropper's."""
 
     def __init__(self, app: Any) -> None:
         state: dict[str, Any] = {}
