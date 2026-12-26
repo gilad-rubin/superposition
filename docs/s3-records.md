@@ -31,9 +31,27 @@ header, a write can be lost.
 
 ## Several servers on one bucket
 
-Each server answers from its own copy of the records, and `world.refresh()`
-takes in what the others wrote. Call it on a schedule: a revoked key or a new
-release reaches a server when that server refreshes.
+Each server answers from its own copy of the records. An authenticated request
+first brings that copy up to date if it was last read from S3 more than
+`max_staleness` seconds ago, so a key or a grant revoked on one server stops
+working on the others within that bound. The default is 1 second; `0` reads S3
+before every request:
+
+```python
+records = sp.S3Records("s3://my-bucket/gate", max_staleness=0)
+```
+
+If S3 can't be read once the bound has passed, authenticated requests fail with
+HTTP 500 rather than trust an old key. Two waits can come before that error:
+
+- **S3 itself.** A request waits as long as your S3 client does, and boto3 allows
+  60 seconds per attempt by default. Pass a client with shorter timeouts.
+- **The local copy.** A refresh waits up to 30 seconds for store operations
+  already running on that server, then gives up.
+
+`world.refresh()` takes in the others' writes at once, without waiting for a
+request. A reading opened with `sp.read` serves no requests, so it sees new
+releases only when you call its `refresh()`.
 
 When another server writes at the same moment, a write can be refused with
 `sp.StoreMoved`. Nothing was written, so refresh and write again:
